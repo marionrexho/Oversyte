@@ -192,6 +192,12 @@ def create_app(cfg: dict) -> FastAPI:
         ev = dict(ev)
         ev["clip_url"] = f"/media/clips/{ev['clip']}" if ev.get("clip") else None
         ev["thumb_url"] = signed_thumb_url(ev["thumb"]) if ev.get("thumb") else None
+        try:
+            ai = json.loads(ev["ai"]) if ev.get("ai") else None
+        except ValueError:
+            ai = None
+        # only what the dashboard shows; not token counts
+        ev["ai"] = {k: ai[k] for k in ("theft", "confidence", "method", "description", "error") if k in ai} if ai else None
         return ev
 
     # ---------- session ----------

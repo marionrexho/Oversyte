@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from oversyte import evaluation as ev  # noqa: E402
 from oversyte.config import load_config  # noqa: E402
+from oversyte.verify import AFTER, BEFORE, FRAMES, ask_claude, ask_openai  # noqa: E402  (shared with the product)
 
 # Default model and $ per million input/output tokens. Override with --model / --price-in / --price-out;
 # check the provider's pricing page, since prices change.
@@ -38,37 +39,7 @@ PROVIDERS = {
     "anthropic": {"model": "claude-opus-5-5", "price": (4.00, 20.00), "key": "ANTHROPIC_API_KEY"},
     "openai": {"model": "gpt-5", "price": (1.25, 10.00), "key": "OPENAI_API_KEY"},
 }
-FRAMES, BEFORE, AFTER = 12, 4.0, 2.0  # 12 frames from 4 s before to 2 s after the moment
 MAX_W = 1280  # full camera resolution for most cameras: hands are small
-
-SYSTEM = """You review short clips from retail store security cameras for a loss-prevention service.
-Each request shows still frames from one camera, in time order, about half a second apart.
-
-Decide whether anyone in the frames commits shoplifting: takes store merchandise and hides it
-(in a pocket, a bag they brought, a waistband, a sleeve or under clothing), or leaves the store
-holding merchandise they clearly did not pay for.
-
-These are NOT theft: putting one's own phone, wallet or keys away; touching or resting a hand in a
-pocket; picking up a product and putting it back; carrying products openly toward the counter or in
-a store basket; staff restocking or working behind the counter; paying at the register.
-
-Security footage is often low quality. Judge from what is actually visible. If a hand moves to a
-pocket or waistband but you cannot see whether it holds a product, say so and lower your confidence
-rather than guessing."""
-
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        "theft": {"type": "boolean", "description": "true if shoplifting is visible in these frames"},
-        "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
-        "method": {"type": "string",
-                   "enum": ["pocket", "bag", "waistband_or_clothing", "walked_out_with_item", "other", "none"]},
-        "description": {"type": "string",
-                        "description": "one or two sentences: who (appearance/position), what they did, which frames"},
-    },
-    "required": ["theft", "confidence", "method", "description"],
-    "additionalProperties": False,
-}
 
 
 def build_cases(cfg) -> list[dict]:
@@ -121,58 +92,6 @@ def estimate_tokens(frames) -> int:
     return total
 
 
-QUESTION = "Does anyone in these frames shoplift? Answer in the required format."
-
-
-def ask_openai(client, model, frames, effort: str) -> dict:
-    content = []
-    for i, (off, jpg) in enumerate(frames, 1):
-        content.append({"type": "text", "text": f"Frame {i} of {len(frames)} ({off:+.1f} s)"})
-        content.append({"type": "image_url", "image_url": {
-            "url": "data:image/jpeg;base64," + base64.standard_b64encode(jpg).decode(), "detail": "high"}})
-    content.append({"type": "text", "text": QUESTION})
-    resp = client.chat.completions.create(
-        model=model,
-        max_completion_tokens=16000,
-        reasoning_effort={"xhigh": "high", "max": "high"}.get(effort, effort),
-        response_format={"type": "json_schema",
-                         "json_schema": {"name": "verdict", "strict": True, "schema": SCHEMA}},
-        messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": content}],
-    )
-    usage = {"in": resp.usage.prompt_tokens, "out": resp.usage.completion_tokens, "model": resp.model}
-    msg = resp.choices[0].message
-    if getattr(msg, "refusal", None):
-        return {"error": f"refused: {msg.refusal}", **usage}
-    if not msg.content:
-        return {"error": f"no answer (finish_reason={resp.choices[0].finish_reason})", **usage}
-    return {**json.loads(msg.content), **usage}
-
-
-def ask_claude(client, model, frames, effort: str) -> dict:
-    content = []
-    for i, (off, jpg) in enumerate(frames, 1):
-        content.append({"type": "text", "text": f"Frame {i} of {len(frames)} ({off:+.1f} s)"})
-        content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
-                                                    "data": base64.standard_b64encode(jpg).decode()}})
-    content.append({"type": "text", "text": QUESTION})
-    resp = client.beta.messages.create(
-        model=model,
-        max_tokens=16000,
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",  # on a safety decline, the API retries on a suitable model
-        system=SYSTEM,
-        output_config={"effort": effort, "format": {"type": "json_schema", "schema": SCHEMA}},
-        messages=[{"role": "user", "content": content}],
-    )
-    usage = {"in": resp.usage.input_tokens, "out": resp.usage.output_tokens, "model": resp.model}
-    if resp.stop_reason == "refusal":
-        return {"error": "refused", **usage}
-    text = next((b.text for b in resp.content if b.type == "text"), None)
-    if text is None:
-        return {"error": f"no answer (stop_reason={resp.stop_reason})", **usage}
-    return {**json.loads(text), **usage}
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default=str(ROOT / "config.yaml"))
@@ -187,6 +106,7 @@ def main():
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--fresh", action="store_true", help="ask again even if an answer is saved")
     args = ap.parse_args()
+    sys.stdout.reconfigure(errors="replace")  # AI answers can contain characters a console can't show
     prov = PROVIDERS[args.provider]
     model = args.model or prov["model"]
     price_in = args.price_in if args.price_in is not None else prov["price"][0]

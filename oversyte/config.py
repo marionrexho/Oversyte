@@ -31,6 +31,14 @@ DEFAULTS = {
         "alert_threshold": 0.6,
         "person_cooldown_seconds": 30,
     },
+    # Second opinion from a vision AI before an alert reaches phones (oversyte/verify.py).
+    # The API key is read from OPENAI_API_KEY / ANTHROPIC_API_KEY, never from this file.
+    "verification": {
+        "enabled": False,
+        "provider": "openai",   # openai | anthropic
+        "model": None,          # default per provider: gpt-5 / claude-opus-5-5
+        "effort": "high",
+    },
     "clips": {
         "pre_seconds": 6,
         "post_seconds": 3,

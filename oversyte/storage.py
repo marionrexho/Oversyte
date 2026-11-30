@@ -50,6 +50,9 @@ class Store:
         self._lock = threading.Lock()
         with self._lock:
             self._db.executescript(SCHEMA)
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(events)")}
+            if "ai" not in cols:  # added later: the vision AI's verdict (JSON), see oversyte/verify.py
+                self._db.execute("ALTER TABLE events ADD COLUMN ai TEXT")
             self._db.commit()
 
     def _exec(self, sql, args=()):

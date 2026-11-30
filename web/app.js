@@ -348,6 +348,20 @@
   }
 
   // ---------- incident ----------
+  /** The vision AI's second opinion on an alert (oversyte/verify.py), if it was checked. */
+  function aiReviewHTML(ai) {
+    if (!ai) return "";
+    if (ai.error) {
+      return `<div class="card stack"><div class="card-head"><span class="ico-tile amber">${I.eye}</span><div class="grow">
+        <h2>AI review unavailable</h2><p>The alert was sent without a second opinion.</p></div></div></div>`;
+    }
+    const verdict = ai.theft ? "Looks like theft" : ai.confidence === "low" ? "Unsure: please check" : "Probably not theft";
+    const tile = ai.theft ? "red" : ai.confidence === "low" ? "amber" : "green";
+    return `<div class="card stack"><div class="card-head"><span class="ico-tile ${tile}">${I.eye}</span><div class="grow">
+        <h2>AI review: ${verdict}</h2><p>${esc(ai.confidence)} confidence${ai.theft || ai.confidence === "low" ? "" : " · staff were not notified"}</p></div></div>
+      <p class="saw" style="margin:0">${esc(ai.description)}</p></div>`;
+  }
+
   async function eventView(id) {
     const view = shell("alerts", `<div class="empty"><div class="spinner" style="margin:auto"></div></div>`);
     const ev = await api(`/api/events/${encodeURIComponent(id)}`);
@@ -376,6 +390,7 @@
               <div class="fact"><small>Concealed in</small><span>${esc(REGION[ev.region] || "–")}</span></div>
             </div>
           </div>
+          ${aiReviewHTML(ev.ai)}
           <div class="card stack">
             <div><h2>What happened?</h2>
               <p class="small muted" style="margin-top:4px">Watch the clip, then mark it. This also teaches Oversyte what to flag in your store.</p></div>

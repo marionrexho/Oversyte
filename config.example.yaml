@@ -32,6 +32,15 @@ detection:
   alert_threshold: 0.6       # 0..1, lower means more alerts
   person_cooldown_seconds: 30
 
+# Second opinion from a vision AI before an alert reaches phones. It sees ~12 frames around each
+# flagged moment (never the live feed); alerts it is confident are NOT theft are kept as "Dismissed"
+# without notifying anyone. Set the key in the environment (OPENAI_API_KEY or ANTHROPIC_API_KEY),
+# never in this file. Frames are sent to the AI provider: tell stores before turning this on.
+verification:
+  enabled: false
+  provider: openai     # openai | anthropic
+  effort: high
+
 clips:
   pre_seconds: 6     # video kept before the concealment moment
   post_seconds: 3    # video kept after it

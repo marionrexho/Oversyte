@@ -19,6 +19,7 @@ from .clips import write_clip
 from .concealment import ConcealmentDetector, Detection
 from .push import Pusher
 from .storage import Store
+from .verify import Verifier, pick_frames, should_alert
 
 log = logging.getLogger("oversyte.engine")
 
@@ -205,6 +206,7 @@ class Engine:
         self.clips_dir = self.data_dir / "clips"
         self.thumbs_dir = self.data_dir / "thumbs"
         self.zones = Zones(self.data_dir / "zones.json")
+        self.verifier = Verifier(cfg.get("verification"))
         self.camera_list = CameraList(self.data_dir / "cameras.json")  # added from the dashboard
         self.object_model = None
         self.scheduler: Scheduler | None = None
@@ -292,16 +294,29 @@ class Engine:
             "thumb": thumb_name if ok and (self.thumbs_dir / thumb_name).exists() else None,
             "is_test": 1 if is_test else 0,
         }
+        alert = True
+        if det is not None and self.verifier.enabled:
+            # a second opinion before anyone's phone buzzes (adds the AI's response time, ~10-40 s)
+            verdict = self.verifier.check(pick_frames(frames, event_ts + 0.5))
+            ev["ai"] = json.dumps(verdict)
+            alert = should_alert(verdict)
+            if not alert:
+                ev["status"] = "dismissed"
+            log.info("[%s] AI review: %s -> %s", worker.id,
+                     verdict.get("error") or f"theft={verdict.get('theft')} ({verdict.get('confidence')})",
+                     "alert" if alert else "dismissed")
         self.store.add_event(ev)
-        self.notify(ev)
+        if alert:
+            self.notify(ev)
         return ev
 
     def notify(self, ev: dict):
         from .server import signed_thumb_url  # avoid import cycle
         title = ("TEST: " if ev["is_test"] else "") + f"Possible theft: {ev['camera_name']}"
+        ai = json.loads(ev["ai"]) if ev.get("ai") else {}
         payload = {
             "title": title,
-            "body": ev["reason"],
+            "body": ai.get("description") or ev["reason"],  # the AI's description says who and what
             "url": f"/#/event/{ev['id']}",
             "tag": ev["id"],
             "image": signed_thumb_url(ev["thumb"]) if ev["thumb"] else None,
