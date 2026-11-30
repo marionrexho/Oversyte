@@ -51,7 +51,7 @@
   const fullTime = (ts) => new Date(ts * 1000).toLocaleString(undefined,
     { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
 
-  const STATUS_LABEL = { new: "Needs review", theft: "Theft", false_alarm: "False alarm", dismissed: "Dismissed" };
+  const STATUS_LABEL = { new: "Needs review", theft: "Theft", false_alarm: "Not theft", dismissed: "Dismissed" };
   const METHOD_LABEL = { pocket: "Pocket", bag: "Bag", waistband: "Waistband / clothing",
     waistband_or_clothing: "Waistband / clothing", walked_out_with_item: "Walked out with item", cash: "Cash", other: "Other" };
   const isOwner = () => state.me.role !== "staff";
@@ -109,8 +109,10 @@
   const brandHTML = () => `<div class="brand"><img src="/brand/oversyte-logo-sm.png" alt="Oversyte"></div>`;
   // Camera features only show when at least one camera is switched on in config.yaml.
   const hasCams = () => (state.cams ? state.cams.total : state.me.cameras || 0) > 0;
-  // team mode = Oversyte staff view (Accuracy lab, labeling details); off for store owners
-  const team = () => state.me.team_mode !== false;
+  // Oversyte staff tools (Accuracy lab, the AI's view of the camera, timings). Customers never get
+  // them; staff see the customer dashboard unless they switch them on in Settings (this browser only).
+  const teamToolsOn = () => { try { return localStorage.getItem("oversyte-team-tools") === "1"; } catch (_) { return false; } };
+  const team = () => !!state.me.lab && teamToolsOn();
   const liveChip = () => {
     if (!hasCams()) return `<span data-live-chip hidden></span>`;
     const { online = 0, total = 0 } = state.cams || {};
@@ -119,8 +121,8 @@
       ? `${DEMO ? "Demo" : "Live"} · ${total} camera${total === 1 ? "" : "s"}` : `${online} of ${total} cameras online`;
     return `<span class="live-chip ${state.cams && !ok ? "off" : ""}" data-live-chip><span class="pulse"></span>${txt}</span>`;
   };
-  const sideStatus = () => DEMO ? "Recorded demo" : !hasCams() ? (team() ? "Cameras off · labeling mode" : "Setting up · cameras not connected")
-    : !state.cams ? "Protected by Oversyte" : `${state.cams.online}/${state.cams.total} cameras live`;
+  const sideStatus = () => DEMO ? "Recorded demo" : !hasCams() ? "Setting up"
+    : !state.cams ? "Protected by Oversyte" : state.cams.online === state.cams.total ? "Protected" : `${state.cams.total - state.cams.online} camera${state.cams.total - state.cams.online === 1 ? "" : "s"} offline`;
   const pageHead = (eyebrow, title, sub, right = "") => `
     <div class="page-head"><div>
       ${eyebrow ? `<div class="eyebrow">${eyebrow}</div>` : ""}<h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}
@@ -172,12 +174,10 @@
   const shortDay = (iso) => new Date(iso + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
   function metricsHTML(st) {
-    const reviewed = st.theft_week + st.false_alarm_week;
     const m = (value, label, hot = false) => `<div class="metric${hot ? " hot" : ""}" ${hot ? `data-f="new" role="button"` : ""}><b>${value}</b><span>${label}</span></div>`;
-    return m(st.today, "Alerts today")
-      + m(st.unreviewed, st.unreviewed ? `Needs review ${I.chevron}` : "Needs review", st.unreviewed > 0)
-      + m(st.theft_week, "Thefts (7 days)")
-      + m(reviewed ? `${Math.round((st.false_alarm_week / reviewed) * 100)}%` : "–", "False alarm rate");
+    return m(st.unreviewed, st.unreviewed ? `To review ${I.chevron}` : "To review", st.unreviewed > 0)
+      + m(st.today, "Alerts today")
+      + m(st.theft_week, "Thefts this week");
   }
 
   /** 14-day alert bars: one series, recessive grid, per-bar hover tooltip. */
@@ -211,9 +211,7 @@
   function setupSteps(o) {
     const s = [
       { ok: o.cameras.total > 0, title: "Connect cameras", act: "#/add-camera", btn: "Connect a camera" },
-      { ok: o.zones > 0, title: "Mark shelves", act: o.cameras.total ? "#/cameras" : null, btn: "Mark shelves" },
-      { ok: o.devices > 0, title: "Phone alerts", act: "#/settings", btn: "Set up phone alerts" },
-      { ok: o.has_test_alert, title: "Test alert", act: "test", btn: "Send a test alert" },
+      { ok: o.cameras.total > 0 && !o.cameras.no_shelves, title: "Mark shelves", act: o.cameras.total ? "#/cameras" : null, btn: "Mark shelves" },
     ];
     if (team()) s.push({ ok: o.accuracy.catch_rate != null, title: "Measure accuracy", act: "#/lab", btn: "Open Accuracy lab" });
     return s;
@@ -222,9 +220,14 @@
   /** One slim line that says whether the store is protected, or what to do next. */
   function statusStrip(o) {
     const c = o.cameras, plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+    if (c.total && c.no_shelves) {
+      return `<div class="strip warn"><span class="sdot warn"></span><b>${plural(c.no_shelves, "camera")} not protected yet</b>
+        <span class="muted">Mark where the shelves are so Oversyte knows what to watch</span>
+        <span class="grow"></span><a class="strip-link" href="#/cameras">Mark shelves ${I.chevron}</a></div>`;
+    }
     if (c.total && c.online === c.total) {
       return `<div class="strip"><span class="sdot ok"></span><b>Protected</b>
-        <span class="muted">Watching ${plural(c.total, "camera")} · ${o.devices ? `${plural(o.devices, "phone")} get alerts` : "no phones set up yet"}</span>
+        <span class="muted">Watching ${plural(c.total, "camera")}</span>
         <span class="grow"></span><a class="strip-link" href="#/cameras">View cameras ${I.chevron}</a></div>`;
     }
     if (c.total) {
@@ -250,7 +253,7 @@
       <span class="athumb ${ev.thumb_url ? "" : "noimg"}" ${img}>${ev.thumb_url ? "" : ICON.cam}</span>
       <span class="grow"><span class="arow-top"><b>${esc(ev.camera_name)}</b>${statusPill(ev)}</span>
         <span class="arow-reason">${esc(ev.reason)}</span></span>
-      <span class="arow-meta"><span>${ago(ev.ts)}</span><small>${Math.round(ev.score * 100)}%</small></span>
+      <span class="arow-meta"><span>${ago(ev.ts)}</span></span>
     </a>`;
   }
 
@@ -258,16 +261,15 @@
     const now = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
     const view = shell("alerts", `
       <div class="ov-head">
-        <div><p class="ov-date">${greeting()} · ${now}</p><h1>Overview</h1></div>
-        <button class="btn small" type="button" data-test aria-label="Send test alert">${I.send}<span class="lbl">Send test alert</span></button>
+        <div><p class="ov-date">${greeting()} · ${now}</p><h1>${esc(state.me.store_name)}</h1></div>
       </div>
 
       <div id="strip"></div>
-      <div class="metrics" id="metrics">${metricsHTML({ today: "–", unreviewed: 0, theft_week: "–", false_alarm_week: 0 })}</div>
+      <div class="metrics three" id="metrics">${metricsHTML({ today: "–", unreviewed: 0, theft_week: "–" })}</div>
       <div class="ov2">
         <section class="panel">
           <div class="panel-head"><h2>Recent alerts</h2>
-            <div class="tabs" id="chips">${[["", "All"], ["new", "To review"], ["level:review", "Suspicious"], ["theft", "Theft"], ["false_alarm", "False alarm"]]
+            <div class="tabs" id="chips">${[["", "All"], ["new", "To review"], ["theft", "Thefts"], ["false_alarm", "Not theft"]]
               .map(([v, l]) => `<button class="chip ${state.filter === v ? "active" : ""}" data-f="${v}">${l}</button>`).join("")}</div>
           </div>
           <div class="alist" id="events"><div class="spinner"></div></div>
@@ -325,7 +327,7 @@
       if (!append) loadOverview().catch(() => {});
       if (!append && !events.length) {
         list.innerHTML = `<div class="alist-empty">${ICON.shield}<b>${state.filter ? "Nothing here" : "No alerts yet"}</b>
-          <span>${state.filter ? "No alerts match this filter." : "Thefts show up here and on your team's phones. Suspicious moments the AI isn't sure about show up here only."}</span></div>`;
+          <span>${state.filter ? "No alerts match this filter." : "When Oversyte sees a possible theft, the clip shows up here."}</span></div>`;
       } else {
         const html = events.map(alertRow).join("");
         if (append) list.insertAdjacentHTML("beforeend", html); else list.innerHTML = html;
@@ -365,7 +367,7 @@
     if (ai.verdict) {
       verdict = { theft: "Looks like theft", suspicious: "Suspicious: please check", normal: "Looks normal" }[ai.verdict] || ai.verdict;
       tile = { theft: "red", suspicious: "amber" }[ai.verdict] || "green";
-      note = ai.verdict === "theft" ? " · phones were alerted" : ai.verdict === "suspicious" ? " · not sent to phones" : "";
+      note = "";
     } else {
       verdict = ai.theft ? "Looks like theft" : ai.confidence === "low" ? "Unsure: please check" : "Probably not theft";
       tile = ai.theft ? "red" : ai.confidence === "low" ? "amber" : "green";
@@ -396,17 +398,14 @@
                 <div class="eyebrow" style="margin-bottom:6px">${ev.is_test ? "Test alert" : suspicious(ev) ? "Suspicious activity" : "Possible theft"}</div>
                 <h1>${esc(ev.camera_name)}</h1></div>
               ${statusPill(ev).replace("<span ", '<span id="status-pill" ')}</div>
-            ${ev.ai?.description ? "" : `<p class="saw">${esc(ev.reason)}</p>`}
-            ${meter(ev.score)}
-            <div class="facts">
-              <div class="fact"><small>When</small><span>${ago(ev.ts)}</span></div>
-              <div class="fact"><small>How</small><span>${esc(METHOD_LABEL[ev.region] || "–")}</span></div>
-            </div>
+            <p class="saw">${esc(ev.ai?.description || ev.reason)}</p>
+            <div class="small muted">${ago(ev.ts)}${METHOD_LABEL[ev.region] ? ` · ${esc(METHOD_LABEL[ev.region])}` : ""}${suspicious(ev) ? " · Oversyte wasn't sure: please check" : ""}</div>
+            ${team() ? meter(ev.score) : ""}
           </div>
-          ${aiReviewHTML(ev.ai)}
+          ${team() ? aiReviewHTML(ev.ai) : ""}
           <div class="card stack">
-            <div><h2>What happened?</h2>
-              <p class="small muted" style="margin-top:4px">Watch the clip, then mark it. This also teaches Oversyte what to flag in your store.</p></div>
+            <div><h2>Was this theft?</h2>
+              <p class="small muted" style="margin-top:4px">Watch the clip, then answer. It helps Oversyte learn your store.</p></div>
             <div class="actions">
               <button class="btn danger" data-s="theft"></button>
               <button class="btn" data-s="false_alarm"></button>
@@ -422,8 +421,8 @@
       $$(".actions .btn", view).forEach((b) => {
         const on = b.dataset.s === status;
         b.classList.toggle("chosen", on);
-        b.innerHTML = { theft: on ? `${I.check}Theft confirmed` : `${I.alert}Confirm theft`,
-          false_alarm: on ? `${I.check}False alarm` : `${I.x}False alarm` }[b.dataset.s];
+        b.innerHTML = { theft: on ? `${I.check}Marked as theft` : `${I.alert}Yes, theft`,
+          false_alarm: on ? `${I.check}Marked as not theft` : `${I.x}No, not theft` }[b.dataset.s];
       });
       const pill = $("#status-pill", view);
       if (pill && !ev.is_test) pill.outerHTML = statusPill({ ...ev, status }).replace("<span ", '<span id="status-pill" ');
@@ -453,8 +452,8 @@
 
   // ---------- cameras ----------
   async function camerasView() {
-    const view = shell("cameras", pageHead("Monitor", "Cameras",
-      DEMO ? "Recorded store footage with Oversyte's AI overlay, on a loop." : "Live feeds with AI overlay. Open a camera to draw shelf zones.",
+    const view = shell("cameras", pageHead("", "Cameras",
+      DEMO ? "Recorded store footage, on a loop." : "Open a camera to see it live or change which shelves Oversyte watches.",
       `<div class="row">${liveChip()}${DEMO ? "" : `<a class="btn small primary" href="#/add-camera">${I.plus}Add camera</a>`}</div>`)
       + `<div class="cams" id="cams"></div>`);
     const cams = await api("/api/cameras");
@@ -468,21 +467,28 @@
     grid.innerHTML = cams.map((c) => `
       <a class="cam" href="#/camera/${encodeURIComponent(c.id)}">
         <div class="view">
-          ${c.video_url ? feedVideo(c) : c.connected ? `<img data-live src="/api/cameras/${encodeURIComponent(c.id)}/live" alt="">` : `<span>${esc(c.error || "Connecting…")}</span>`}
+          ${c.video_url ? feedVideo(c) : c.connected ? `<img data-live src="${liveURL(c.id)}" alt="">` : `<span>${esc(c.error || "Connecting…")}</span>`}
           <span class="live-badge ${c.connected ? "" : "offline"}"><span class="pulse"></span>${DEMO ? "DEMO FEED" : c.connected ? "LIVE" : "OFFLINE"}</span>
-          ${c.connected && c.ai_ready ? `<span class="tr"><span class="pill glass">${c.people} ${c.people === 1 ? "person" : "people"}</span></span>` : ""}
+          ${team() && c.connected && c.ai_ready ? `<span class="tr"><span class="pill glass">${c.people} ${c.people === 1 ? "person" : "people"}</span></span>` : ""}
           <div class="overlay-meta"><div class="grow"><b>${esc(c.name)}</b><small>${camLine(c)}</small></div>${I.chevron}</div>
         </div>
       </a>`).join("");
   }
 
+  const liveURL = (id) => `/api/cameras/${encodeURIComponent(id)}/live?overlay=${team() ? 1 : 0}`;
   function camLine(c) {
-    if (DEMO) return "Recorded demo footage · AI overlay";
-    if (!c.connected) return esc(c.error || "Offline");
-    if (c.error) return esc(c.error);
-    if (!c.ai_ready) return "Loading AI…";
-    if (c.ai_review_error) return "AI review is failing: " + esc(c.ai_review_error).slice(0, 80);
-    return `AI active · ${c.analysis_ms} ms per frame`;
+    if (DEMO) return "Recorded demo footage";
+    if (team()) {
+      if (!c.connected) return esc(c.error || "Offline");
+      if (c.error) return esc(c.error);
+      if (!c.ai_ready) return "Loading AI…";
+      if (c.ai_review_error) return "AI review is failing: " + esc(c.ai_review_error).slice(0, 80);
+      return `AI active · ${c.analysis_ms} ms per frame · ${c.shelves} shelf zone${c.shelves === 1 ? "" : "s"}`;
+    }
+    if (!c.connected) return "Offline: check the camera's power and internet";
+    if (!c.shelves) return "Not protected yet: mark the shelves";
+    if (!c.ai_ready || c.error || c.ai_review_error) return "Starting up…";
+    return "Protected";
   }
   // static demo: a recorded camera loop with the AI's boxes drawn in, instead of a live stream
   const feedVideo = (c, id = "") => `<video ${id ? `id="${id}"` : ""} src="${esc(c.video_url)}" autoplay muted loop playsinline></video>`;
@@ -494,27 +500,32 @@
     if (!cam) { location.hash = "#/cameras"; return; }
     const view = shell("cameras", `
       <a class="back" href="#/cameras">${ICON.back}All cameras</a>
-      ${pageHead(DEMO ? "Camera" : "Live camera", esc(cam.name), `<span id="camline">${camLine(cam)}</span>`,
+      ${pageHead("", esc(cam.name), `<span id="camline">${camLine(cam)}</span>`,
         DEMO ? "" : `<div class="row">${cam.added_from === "dashboard" && isOwner() ? `<button class="btn ghost" id="remove">${I.trash}Remove</button>` : ""}
-          <button class="btn" id="edit">${I.zone}Edit zones</button></div>`)}
+          <button class="btn ${cam.shelves ? "" : "primary"}" id="edit">${I.zone}${cam.shelves ? "Edit shelves" : "Mark shelves"}</button></div>`)}
       <div class="stack">
-        <div class="live-wrap" id="wrap">${cam.video_url ? feedVideo(cam, "live") : `<img data-live id="live" src="/api/cameras/${enc}/live" alt="">`}
-          <span class="live-badge ${cam.connected ? "" : "offline"}"><span class="pulse"></span>${DEMO ? "DEMO FEED" : cam.connected ? "LIVE" : "OFFLINE"}</span></div>
+        <div class="live-wrap zoomable big" id="wrap" ${cam.size ? `style="width:min(100%, calc(72vh * ${cam.size[0] / cam.size[1]}))"` : ""}>
+          <div class="zoom-inner" id="zin">${cam.video_url ? feedVideo(cam, "live") : `<img data-live id="live" src="${liveURL(id)}" alt="">`}</div>
+          <span class="live-badge ${cam.connected ? "" : "offline"}"><span class="pulse"></span>${DEMO ? "DEMO FEED" : cam.connected ? "LIVE" : "OFFLINE"}</span>
+          <div class="zoom-ctl" id="zctl">
+            <button data-z="out" title="Zoom out (−)">−</button><span id="zlevel">100%</span><button data-z="in" title="Zoom in (+)">+</button>
+            <button data-z="reset" id="zreset" title="Reset zoom (0)" hidden>Reset</button>
+          </div></div>
         <div id="panel"></div>
       </div>`);
 
-    const legendHTML = `<div class="card stack">
+    const legendHTML = team() ? `<div class="card stack">
       <div class="card-head"><span class="ico-tile violet">${I.zone}</span><div class="grow"><h2>How Oversyte reads this camera</h2>
         <p>Colors in the live view show what the AI is tracking.</p></div></div>
       <div class="legend">
-        <span><i style="background:#78c850"></i>Shelf zone</span><span><i style="background:#969696"></i>Ignore zone</span>
+        <span><i style="background:#78c850"></i>Shelf zone</span><span><i style="background:#969696"></i>Staff area</span>
         <span><i style="background:#c8c8c8"></i>Idle</span><span><i style="background:#ffc800"></i>Reaching</span>
         <span><i style="background:#ff8c00"></i>Holding item</span><span><i style="background:#eb2828"></i>Concealing</span>
       </div>
-      <p class="small muted" style="margin:0"><b>Shelf zones</b> tell Oversyte where products are. Draw one over each shelf face this camera sees:
-        every time someone reaches into one, Oversyte's AI watches what they do next. <b>A camera with no shelf zones isn't checked for theft.</b>
-        <b>Ignore zones</b> cover areas like behind the counter, so staff aren't flagged.</p>
-      <div><button class="btn small" id="test">${I.send}Send a test alert from this camera</button></div></div>`;
+      <div><button class="btn small" id="test">${I.send}Send a test alert from this camera</button></div></div>`
+      : cam.shelves ? "" : `<div class="card card-head"><span class="ico-tile amber">${I.zone}</span><div class="grow">
+        <h2>Mark the shelves to protect this camera</h2>
+        <p>Outline each shelf this camera can see. Whenever someone reaches into one, Oversyte watches what they do next. It takes about a minute.</p></div></div>`;
     const panel = $("#panel", view);
     panel.innerHTML = legendHTML;
     const bindTest = () => {
@@ -531,7 +542,18 @@
     }, 3000);
     state.cleanup.push(() => clearInterval(t));
 
-    $("#edit", view)?.addEventListener("click", () => zoneEditor(id, view, () => { panel.innerHTML = legendHTML; bindTest(); }));
+    const zoom = makeZoomable($("#wrap", view), $("#zin", view), (z) => {
+      $("#zlevel", view).textContent = `${Math.round(z * 100)}%`;
+      $("#zreset", view).hidden = z <= 1.001;
+    });
+    $("#zctl", view).onclick = (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      e.stopPropagation();
+      ({ in: () => zoom.by(1.5), out: () => zoom.by(1 / 1.5), reset: () => zoom.reset() })[b.dataset.z]();
+    };
+    $("#edit", view)?.addEventListener("click", () => zoneEditor(id, view, () => {
+      if (team()) { panel.innerHTML = legendHTML; bindTest(); } else cameraView(id); // refresh the protected status
+    }));
     $("#remove", view)?.addEventListener("click", async () => {
       if (!confirm(`Remove "${cam.name}"? Oversyte stops watching it. Its past alerts are kept.`)) return;
       try {
@@ -672,7 +694,7 @@
 
   async function zoneEditor(id, view, onDone) {
     const enc = encodeURIComponent(id);
-    const wrap = $("#wrap", view);
+    const wrap = $("#zin", view);
     const live = $("#live", view);
     const panel = $("#panel", view);
     const editBtn = $("#edit", view);
@@ -682,15 +704,16 @@
     live.removeAttribute("data-live");
     live.src = `/api/cameras/${enc}/snapshot.jpg?t=${Date.now()}`;
     await new Promise((r) => { live.onload = r; live.onerror = r; });
+    $("#wrap", view).scrollIntoView({ block: "start", behavior: "smooth" });
     zoneDrawer({
       wrap, media: live, panel, zones,
       onSave: async (z) => {
         await api(`/api/cameras/${enc}/zones`, { method: "PUT", body: z });
-        toast("Zones saved and active now");
+        toast("Shelves saved. Oversyte is watching them now.");
       },
       onExit: () => {
         live.setAttribute("data-live", "");
-        live.src = `/api/cameras/${enc}/live`;
+        live.src = liveURL(id);
         editBtn.hidden = false;
         onDone();
       },
@@ -815,8 +838,9 @@
     wrap.appendChild(canvas);
 
     panel.innerHTML = `<div class="card stack">
-      <div class="row"><div class="seg" id="kind"><button data-k="shelf" class="active">Shelf zone</button><button data-k="ignore">Ignore zone</button></div></div>
-      <p class="small muted" style="margin:0">Tap the picture to place corners around a shelf. Tap the first corner again (or press <b>Close shape</b>) to finish. Add as many shapes as you need.</p>
+      <div class="row"><div class="seg" id="kind"><button data-k="shelf" class="active">Shelf</button><button data-k="ignore">Staff-only area</button></div></div>
+      <p class="small muted" style="margin:0">Tap the corners of a shelf, then tap the first corner again to finish. Drag a corner to adjust it; zoom in with + for small shelves.
+        Use <b>Staff-only area</b> for places like behind the counter, so staff aren't flagged.</p>
       <div class="row">
         <button class="btn small" id="close">Close shape</button>
         <button class="btn small ghost" id="undo">Undo</button>
@@ -831,7 +855,45 @@
       if (pts.length < 3) { toast("A shape needs at least 3 corners"); return; }
       zones[kind].push(pts); pts = []; draw();
     };
+    // Dragging a corner: grab within ~12 screen px of it. Stops the zoom layer from panning.
+    let drag = null, moved = false, grabbedDone = false;
+    const at = (e) => { const r = canvas.getBoundingClientRect(); return [r, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+    const hit = (e) => {
+      const [r, x, y] = at(e);
+      const near = ([px, py]) => Math.hypot((px - x) * r.width, (py - y) * r.height) < 12;
+      for (let i = 0; i < pts.length; i++) if (near(pts[i])) return { poly: pts, i, done: false };
+      for (const k of ["shelf", "ignore"]) for (const poly of zones[k])
+        for (let i = 0; i < poly.length; i++) if (near(poly[i])) return { poly, i, done: true };
+      return null;
+    };
+    canvas.addEventListener("pointerdown", (e) => {
+      const h = hit(e);
+      grabbedDone = !!h?.done;
+      if (!h) return;
+      e.stopPropagation();
+      drag = h; moved = false;
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!drag) { canvas.style.cursor = hit(e) ? "move" : ""; return; }
+      e.stopPropagation();
+      const [, x, y] = at(e);
+      drag.poly[drag.i] = [+Math.min(1, Math.max(0, x)).toFixed(4), +Math.min(1, Math.max(0, y)).toFixed(4)];
+      moved = true; draw();
+    });
+    const endDrag = (e) => { if (drag) { e.stopPropagation(); drag = null; } };
+    canvas.addEventListener("pointerup", endDrag);
+    canvas.addEventListener("pointercancel", endDrag);
+    const onKey = (e) => {
+      if (e.target.matches("input, textarea, select")) return;
+      if (e.key === "Enter") { e.preventDefault(); finish(); }
+      else if (e.key === "Backspace") { e.preventDefault(); pts.pop(); draw(); }
+    };
+    document.addEventListener("keydown", onKey);
+    state.cleanup.push(() => document.removeEventListener("keydown", onKey));
+
     canvas.onclick = (e) => {
+      if (moved || grabbedDone) { moved = grabbedDone = false; return; } // a drag, or a tap on a finished shape's corner
       const r = canvas.getBoundingClientRect();
       const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
       if (pts.length >= 3) {
@@ -852,6 +914,7 @@
     $("#clear", panel).onclick = () => { if (confirm("Remove all zones?")) { zones = { shelf: [], ignore: [] }; pts = []; draw(); } };
     const exit = () => {
       window.removeEventListener("resize", draw);
+      document.removeEventListener("keydown", onKey);
       canvas.remove();
       onExit();
     };
@@ -871,7 +934,7 @@
     btn.textContent = "Sending…";
     try {
       const ev = await api("/api/test-alert", { method: "POST", body: { camera_id: cameraId || null } });
-      toast("Test alert sent. Check your phone.", { onClick: () => (location.hash = `#/event/${ev.id}`) });
+      toast("Test alert added. Tap to view.", { onClick: () => (location.hash = `#/event/${ev.id}`) });
     } catch (e) { handleErr(e); }
     finally { btn.disabled = false; btn.innerHTML = label; }
   }
@@ -1252,98 +1315,19 @@
     }
   }
 
-  // ---------- settings / push ----------
-  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  const isStandalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
-  const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-
-  function b64ToU8(b64) {
-    const pad = "=".repeat((4 - (b64.length % 4)) % 4);
-    const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
-    return Uint8Array.from(raw, (c) => c.charCodeAt(0));
-  }
-
-  async function currentSub() {
-    if (!pushSupported) return null;
-    const reg = await navigator.serviceWorker.getRegistration();
-    return reg ? reg.pushManager.getSubscription() : null;
-  }
-
-  async function enablePush(label) {
-    const reg = await navigator.serviceWorker.ready;
-    const perm = await Notification.requestPermission();
-    if (perm !== "granted") throw new Error("Notifications are blocked. Allow them in your browser or phone settings.");
-    const { key } = await api("/api/push/key");
-    let sub = await reg.pushManager.getSubscription();
-    if (sub) {
-      const k = sub.options?.applicationServerKey;
-      const same = k && btoa(String.fromCharCode(...new Uint8Array(k))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") === key;
-      if (!same) { await sub.unsubscribe(); sub = null; }
-    }
-    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(key) });
-    await api("/api/push/subscribe", { method: "POST", body: { subscription: sub.toJSON(), label } });
-    localStorage.setItem("oversyte-device", label);
-  }
-
-  function guessDevice() {
-    const ua = navigator.userAgent;
-    if (/iPhone/.test(ua)) return "iPhone";
-    if (/iPad/.test(ua) || isIOS) return "iPad";
-    if (/Android/.test(ua)) return "Android phone";
-    if (/Windows/.test(ua)) return "Windows PC";
-    if (/Mac/.test(ua)) return "Mac";
-    return "This device";
-  }
-
+  // ---------- settings ----------
   async function settingsView() {
-    const view = shell("settings", pageHead("Configure", "Settings", "Phone alerts, devices and data.") + `<div id="s"></div>`);
+    const view = shell("settings", pageHead("", "Settings", "Your team and your account.") + `<div id="s"></div>`);
     const s = $("#s", view);
-    const sub = await currentSub().catch(() => null);
-    const devices = await api("/api/push/devices");
     const users = DEMO ? [] : await api("/api/users");
     const meId = state.me.user?.id;
-    const mine = sub && devices.find((d) => d.endpoint === sub.endpoint);
-    let savedName = "";
-    try { savedName = localStorage.getItem("oversyte-device") || ""; } catch (_) {}
-
-    let pushBlock;
-    if (DEMO) {
-      pushBlock = `<div class="banner info" style="margin:0">${I.phone}<div>In the installed product, owner and staff phones get every alert instantly, with the video clip. This online demo shows recorded footage, so phone alerts are switched off here.</div></div>`;
-    } else if (!window.isSecureContext) {
-      pushBlock = `<div class="banner warn" style="margin:0">Phone alerts need a secure (https://) address. Open the dashboard through your HTTPS link (see README → "Phone alerts"), or use http://localhost on this computer.</div>`;
-    } else if (isIOS && !isStandalone) {
-      pushBlock = `<div class="banner info" style="margin:0"><b>On iPhone:</b> tap the Share button, choose <b>Add to Home Screen</b>, then open Oversyte from your home screen and come back here to turn on alerts.</div>`;
-    } else if (!pushSupported) {
-      pushBlock = `<div class="banner warn" style="margin:0">This browser doesn't support push notifications. Try Chrome on Android, or Safari on iPhone (iOS 16.4+, added to the home screen).</div>`;
-    } else if (mine) {
-      pushBlock = `<div class="list"><div class="item"><span class="status-dot on"></span><div class="grow"><b>Alerts are on for this device</b><div class="small muted">${esc(mine.label)}</div></div>
-        <button class="btn small ghost" id="off">Turn off</button></div></div>`;
-    } else {
-      pushBlock = `<label class="field"><span>Name this device (so you can tell who gets alerts)</span>
-        <input type="text" id="dname" maxlength="60" value="${esc(savedName || guessDevice())}"></label>
-        <button class="btn primary block" id="on">${ICON.bell}Turn on theft alerts</button>`;
-    }
 
     s.innerHTML = `
       <div class="cols">
         <div class="card stack">
-          <div class="card-head"><span class="ico-tile red">${I.phone}</span><div class="grow"><h2>Phone alerts</h2>
-            <p>Each owner or staff phone signs in once and turns alerts on.</p></div></div>
-          ${pushBlock}
-          <button class="btn block" id="test">${I.send}Send a test alert</button>
-        </div>
-        <div class="card stack">
-          <div class="card-head"><span class="ico-tile">${ICON.bell}</span><div class="grow"><h2>Devices getting alerts</h2>
-            <p>${devices.length} device${devices.length === 1 ? "" : "s"} will be notified.</p></div></div>
-          ${devices.length ? `<div class="list">${devices.map((d, i) => `<div class="item"><span class="ico-tile" style="width:34px;height:34px">${I.phone}</span><div class="grow"><b>${esc(d.label)}</b>
-            <div class="small muted">added ${ago(d.created)}${sub && d.endpoint === sub.endpoint ? " · this device" : ""}</div></div>
-            <button class="linkbtn danger small" data-i="${i}">Remove</button></div>`).join("")}</div>`
-            : `<div class="banner info" style="margin:0">${I.alert}<div>No devices yet. Nobody gets a phone alert until at least one is added.</div></div>`}
-        </div>
-        <div class="card stack">
-          <div class="card-head"><span class="ico-tile green">${I.download}</span><div class="grow"><h2>Reviewed clips</h2>
-            <p>Every clip marked theft or false alarm, with labels. Useful for police reports.</p></div></div>
-          ${DEMO ? `<p class="small muted">Available in the installed product.</p>` : `<a class="btn" href="/api/export.zip">${I.download}Download labeled clips (.zip)</a>`}
+          <div class="card-head"><span class="ico-tile green">${I.download}</span><div class="grow"><h2>Evidence</h2>
+            <p>Download every clip you've reviewed, for police reports or insurance.</p></div></div>
+          ${DEMO ? `<p class="small muted">Available in the installed product.</p>` : `<a class="btn" href="/api/export.zip">${I.download}Download clips (.zip)</a>`}
         </div>
         <div class="card stack">
           <div class="card-head"><span class="ico-tile violet">${I.store}</span><div class="grow"><h2>Account</h2>
@@ -1358,6 +1342,11 @@
               <button class="btn primary" type="submit">Change password</button></form></details>`}
           <button class="btn" id="logout">${I.logout}Sign out</button>
         </div>
+        ${state.me.lab ? `<div class="card stack">
+          <div class="card-head"><span class="ico-tile violet">${I.chart}</span><div class="grow"><h2>Oversyte team tools</h2>
+            <p>Only Oversyte staff see this. Off: the dashboard looks exactly like a customer's. On: Accuracy lab, the AI's view of each camera, timings and scores.</p></div></div>
+          <label class="check"><input type="checkbox" id="teamtools" ${teamToolsOn() ? "checked" : ""}> Show team tools on this browser</label>
+        </div>` : ""}
         ${DEMO ? "" : `<div class="card stack">
           <div class="card-head"><span class="ico-tile violet">${I.lock}</span><div class="grow"><h2>Team</h2>
             <p>People who can sign in to ${esc(state.me.store_name)}. Staff can watch cameras and review alerts; owners can also manage the team and remove cameras.</p></div></div>
@@ -1377,25 +1366,7 @@
         </div>`}
       </div>`;
 
-    $("#test", s).onclick = (e) => sendTest(null, e.currentTarget);
-    $("#on", s)?.addEventListener("click", async (e) => {
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      try { await enablePush($("#dname", s).value.trim() || guessDevice()); toast("Alerts are on"); settingsView(); }
-      catch (err) { handleErr(err); btn.disabled = false; }
-    });
-    $("#off", s)?.addEventListener("click", async () => {
-      await api("/api/push/unsubscribe", { method: "POST", body: { endpoint: sub.endpoint } });
-      await sub.unsubscribe().catch(() => {});
-      toast("Alerts turned off for this device"); settingsView();
-    });
-    $$(".list .linkbtn[data-i]", s).forEach((b) => (b.onclick = async () => {
-      const d = devices[+b.dataset.i];
-      if (!confirm(`Stop sending alerts to "${d.label}"?`)) return;
-      await api("/api/push/unsubscribe", { method: "POST", body: { endpoint: d.endpoint } });
-      if (sub && d.endpoint === sub.endpoint) await sub.unsubscribe().catch(() => {});
-      settingsView();
-    }));
+
     $("#userform", s)?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = e.target.elements, btn = $("button[type=submit]", e.target);
@@ -1434,6 +1405,10 @@
       try { await api(`/api/users/${u.id}/password`, { method: "PUT", body: { password: pw } }); toast(`Password reset for ${u.name}`); }
       catch (err) { handleErr(err); }
     }));
+    $("#teamtools", s)?.addEventListener("change", (e) => {
+      try { localStorage.setItem("oversyte-team-tools", e.target.checked ? "1" : "0"); } catch (_) {}
+      toast(e.target.checked ? "Team tools on" : "Customer view"); settingsView();
+    });
     $("#logout", s).onclick = async () => { await api("/api/logout", { method: "POST" }); state.me.authed = false; renderLogin(); };
   }
 

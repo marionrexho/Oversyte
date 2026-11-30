@@ -454,6 +454,7 @@ def create_app(cfg: dict) -> FastAPI:
             "daily": store.daily(sid, 14),
             "cameras": {"total": len(mine),
                         "online": sum(w.camera.connected for w in mine),
+                        "no_shelves": sum(not engine.zones.get(w.id)["shelf"] for w in mine),
                         "ai_ready": sum(w.status()["ai_ready"] for w in mine)},
             "devices": len(store.subs(sid)),
             "zones": sum(len(engine.zones.get(w.id)["shelf"]) for w in mine),
@@ -591,12 +592,14 @@ def create_app(cfg: dict) -> FastAPI:
         return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     @app.get("/api/cameras/{cam_id}/live")
-    async def live(cam_id: str, request: Request, ctx: dict = Depends(auth)):
+    async def live(cam_id: str, request: Request, overlay: int = 1, ctx: dict = Depends(auth)):
+        """MJPEG stream; overlay=0 is the plain picture (what store owners see), 1 adds the AI's view."""
         w = worker(cam_id, ctx)
+        grab = w.overlay_jpeg if overlay else w.camera.latest_jpeg
 
         async def gen():
             while not await request.is_disconnected():
-                jpg = await run_in_threadpool(w.overlay_jpeg)
+                jpg = await run_in_threadpool(grab)
                 if jpg:
                     yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
                            + str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")

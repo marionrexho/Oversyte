@@ -214,6 +214,7 @@ class CameraWorker:
             "size": self.camera.frame_size,
             "added_from": self.added_from,
             "brand": self.brand,
+            "shelves": len(self.engine.zones.get(self.id)["shelf"]),  # 0: this camera isn't checked for theft
             "ai_review": self.engine.mode == "visits",
             "ai_review_error": self.engine.verifier.last_error if self.engine.mode == "visits" else None,
         }
