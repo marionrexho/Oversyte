@@ -9,3 +9,4 @@ itsdangerous
 pywebpush
 imageio-ffmpeg
 pyyaml
+openai>=1.40            # vision AI review of shelf visits (key: OPENAI_API_KEY)

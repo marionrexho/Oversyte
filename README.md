@@ -1,19 +1,18 @@
 # Oversyte
 
-**Stop theft the moment it happens.** Oversyte watches a store's existing security cameras,
-spots when someone moves an item from a shelf into a pocket or bag, and pushes a phone alert
-with a short video clip to the owner and staff on site. A person watches the clip and decides
-what to do.
+**Stop theft the moment it happens.** Oversyte watches a store's existing security cameras.
+Every time someone reaches into a shelf, a vision AI watches what they do next. A theft pushes a
+phone alert with the video clip to the owner and staff; something suspicious goes to the
+dashboard's review list. A person watches the clip and decides what to do.
 
-This repo is the working MVP: a detection engine, an alert server, and an installable phone
-dashboard (PWA). It runs on an ordinary computer in the store, with no GPU and no new cameras.
+It's a website: a store owner signs up, connects their cameras and draws where the shelves are.
+One server (a GPU server for ~20 cameras) runs many stores, each seeing only its own data.
 
 ```
- cameras (RTSP / NVR)            in-store PC                              phones
- ───────────────────▶  capture ─▶ pose + tracking ─▶ concealment logic ─▶ clip ─▶ web push ─▶ 📱
-                       rolling      YOLO11n-pose       reach → carry →     H.264      (VAPID)    dashboard:
-                       buffer       + bag/item model   pocket/bag          MP4                   review clip,
-                                                                                                 Theft / False alarm
+ store cameras (RTSP)          Oversyte server (cloud)                                    phones
+ ──────────────────▶ capture ─▶ pose + tracking ─▶ shelf visit ─▶ vision AI ─▶ theft ─────▶ web push 📱
+                     rolling     YOLO11n-pose        hand in a      full view +   suspicious ▶ dashboard
+                     buffer                          shelf zone     zoomed crop   normal ────▶ (nothing)
 ```
 
 
@@ -27,8 +26,14 @@ pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
 pip install -r requirements.txt
 python run.py                     # first run creates config.yaml, then downloads the AI models (~12 MB)
 ```
-Open [http://localhost:8000](http://localhost:8000) and sign in with the [dashboard_password](config.yaml#6) from [config.yaml](config.yaml)
-(default [change-me](config.yaml#6), so change it).
+Open [http://localhost:8000](http://localhost:8000) and **create an account**. The first account owns store 1
+(the cameras in `config.yaml`); everyone who signs up after that gets their own store.
+
+For the AI review, set your OpenAI key in the terminal before `python run.py` (never in a file):
+`$env:OPENAI_API_KEY = "sk-..."` (PowerShell) or `export OPENAI_API_KEY=sk-...` (macOS/Linux).
+Without it, Oversyte uses the concealment rules only.
+
+To run it as a website for real stores, see [deploy/SERVER.md](deploy/SERVER.md).
 
 The example config uses webcam `0`, so you can try it right away: stand in front of the
 laptop camera, reach out to the side, then put your hand in your front pocket for half a
@@ -83,7 +88,23 @@ Alerts are standard Web Push notifications from the dashboard, so there's no app
 
 ## How detection works
 
-`oversyte/concealment.py` runs a per-person, per-hand state machine on pose keypoints:
+**Shelf visits + vision AI (default, `trigger: visits`).** `oversyte/visits.py` notices whenever a
+wrist enters a shelf zone; reaches less than 10 s apart are one visit. When the visit's clip is
+complete (10 s after the last reach), `oversyte/verify.py` sends ~20 moments to the vision AI, each
+as the full view plus a zoomed crop of the person, and asks: theft, suspicious or normal?
+
+| Answer     | What happens                                             |
+| ---------- | -------------------------------------------------------- |
+| theft      | saved with its clip, and every phone in the store is alerted |
+| suspicious | saved with its clip in the dashboard's **Suspicious** list; no phone alert |
+| normal     | nothing is saved                                         |
+
+On the 24 labeled test videos (`tools/visit_review.py`, gpt-5-mini, low effort): 12 of 22 thefts
+found (theft + suspicious), 5 of 22 as "theft" with 1.6 false phone alerts per hour; about $0.004 per
+visit. The concealment rules alone caught 2 of 22.
+
+**Concealment rules (`trigger: concealment`, or no AI key).** `oversyte/concealment.py` runs a
+per-person, per-hand state machine on pose keypoints (also shown in the live view):
 
 
 | Step    | Signal                                                                                                                                        |
@@ -130,11 +151,13 @@ oversyte/
   camera.py             capture thread per camera, reconnects, rolling JPEG buffer
   detector.py           YOLO11n-pose + ByteTrack, bag/item detection
   concealment.py        the theft-pattern state machine (pure logic, unit tested)
+  visits.py             shelf visits: when to ask the vision AI
+  verify.py             the vision AI review (OpenAI / Anthropic)
   engine.py             ties it together: incidents, clips, alerts, zones, retention
   clips.py              H.264 MP4 + thumbnail with the suspect boxed
   push.py               Web Push (VAPID keys auto-generated in data/)
-  storage.py            SQLite: incidents, push subscriptions
-  server.py             FastAPI: API, media, live MJPEG view
+  storage.py            SQLite: stores, users, cameras, incidents, push subscriptions
+  server.py             FastAPI: accounts, API (each store sees only its own data), media, live view
 web/                    dashboard PWA (vanilla JS, no build step) + service worker
 tests/                  pytest scenarios for the detection logic
 data/                   created at runtime: database, clips, keys (don't commit)
@@ -144,6 +167,8 @@ Run tests with `pytest`.
 
 ## Privacy & data
 
-Video never leaves the store PC except clips opened by signed-in staff. Clips are deleted
-after `retention_days` (30) unless marked **Theft**, which are kept as evidence. Check local
-rules on video surveillance signage and retention for your state.
+Camera video goes to the Oversyte server. Frames of each shelf visit (not the live feed) are sent
+to the AI provider (OpenAI by default) for review; tell stores this in your terms. Clips are only
+shown to signed-in members of that store, and are deleted after `retention_days` (30) unless
+marked **Theft**, which are kept as evidence. Check local rules on video surveillance signage and
+retention for your state.

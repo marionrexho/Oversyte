@@ -1,9 +1,22 @@
 # Oversyte configuration. Copy to config.yaml and edit.
 
-# true  = Oversyte team view: shows the Accuracy lab and setup/labeling details.
-# false = store owner view: just protection status, alerts and settings.
-#         Set this to false on computers installed at a store.
+# true = the Accuracy lab (test videos, labeling) is available to Oversyte staff: members of
+# store 1 (the first account created on this server) and anyone in accounts.admin_emails.
+# Customers never see it. false = nobody does.
 team_mode: true
+
+# Customer accounts. Anyone who opens the site can create an account for their store and becomes
+# its owner; owners add their staff in Settings -> Team. Each store sees only its own cameras,
+# alerts, team and phones. The very first account becomes the owner of store 1, which also owns
+# the cameras listed at the bottom of this file.
+accounts:
+  allow_signup: true
+  max_cameras_per_store: 16
+  admin_emails: []       # Oversyte staff who should also see the Accuracy lab
+
+# Only for older installs and the demo: signs in as store 1's owner. Leave it as change-me
+# (disabled) on a server customers use.
+dashboard_password: "change-me"
 
 # The address phones use to reach the dashboard. Web push on phones needs HTTPS,
 # e.g. a Cloudflare Tunnel or Tailscale Funnel URL (see README).
@@ -31,15 +44,24 @@ detection:
   conceal_dwell_seconds: 0.35 # hand must stay at pocket / waist / bag this long
   alert_threshold: 0.6       # 0..1, lower means more alerts
   person_cooldown_seconds: 30
+  # What starts an alert:
+  #   visits      every shelf visit (a hand in a shelf zone) is sent to the vision AI, which answers
+  #               theft (phones are alerted) / suspicious (dashboard only) / normal (nothing).
+  #               Needs the AI key below; without it Oversyte falls back to "concealment".
+  #   concealment the pose rules' reach -> carry -> pocket/bag pattern alerts on its own.
+  # Cameras with no shelf zones drawn are not checked in either mode.
+  trigger: visits
 
-# Second opinion from a vision AI before an alert reaches phones. It sees ~12 frames around each
-# flagged moment (never the live feed); alerts it is confident are NOT theft are kept as "Dismissed"
-# without notifying anyone. Set the key in the environment (OPENAI_API_KEY or ANTHROPIC_API_KEY),
-# never in this file. Frames are sent to the AI provider: tell stores before turning this on.
+# The vision AI that judges shelf visits (and double-checks concealment alerts in that mode).
+# Set the key in the environment (OPENAI_API_KEY or ANTHROPIC_API_KEY), never in this file.
+# Frames of each shelf visit (never the live feed) are sent to the AI provider: stores must know.
+# Cost: about $0.004 per visit with gpt-5-mini at low effort (Nov 2026).
 verification:
-  enabled: false
+  enabled: true
   provider: openai     # openai | anthropic
-  effort: high
+  model: null          # default: gpt-5-mini (openai) / claude-opus-5-5 (anthropic)
+  effort: low
+  max_reviews_per_camera_hour: 120   # spending guard per camera; 0 = no limit
 
 clips:
   pre_seconds: 6     # video kept before the concealment moment

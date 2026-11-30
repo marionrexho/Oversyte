@@ -15,24 +15,31 @@
   <main class="auth">
     <section class="auth-hero" aria-label="Oversyte store monitoring">
       <div class="auth-hero-copy">
-        <p class="tag">Simple. Local. Secure.</p>
+        <p class="tag">See more. Lose less.</p>
         <h1>Protect your store with confidence.</h1>
-        <p class="lead">Create your local account and start reviewing store alerts in one place.</p>
+        <p class="lead">Create your store's account, connect your cameras, and get an alert on your phone when someone steals.</p>
       </div>
     </section>
     <section class="auth-form">
       <form class="auth-card" id="auth-form">
         <img class="logo" src="/brand/oversyte-logo-sm.png" alt="Oversyte">
         <div class="auth-heading">
-          <h2>Create your account</h2>
-          <p>Enter your details to get started.</p>
+          <h2>Create your store's account</h2>
+          <p>You'll be the owner. You can add your staff later.</p>
         </div>
         <div class="auth-fields">
           <label class="field">
-            <span>Full name</span>
+            <span>Store name</span>
+            <div class="input-wrap">
+              <span class="ico" data-icon="store"></span>
+              <input type="text" name="store_name" autocomplete="organization" placeholder="Corner Market" minlength="2" maxlength="60" required autofocus>
+            </div>
+          </label>
+          <label class="field">
+            <span>Your name</span>
             <div class="input-wrap">
               <span class="ico" data-icon="user"></span>
-              <input type="text" name="name" autocomplete="name" placeholder="Jane Smith" required autofocus>
+              <input type="text" name="name" autocomplete="name" placeholder="Jane Smith" required>
             </div>
           </label>
           <label class="field">

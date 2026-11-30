@@ -31,9 +31,10 @@ class Pusher:
             serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
         self.public_key = base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
-    def send_all(self, payload: dict) -> dict:
+    def send_all(self, payload: dict, store_id: int) -> dict:
+        """Every device signed up for alerts in this store."""
         sent, failed = 0, 0
-        for row in self.store.subs():
+        for row in self.store.subs(store_id):
             sub = json.loads(row["data"])
             try:
                 webpush(sub, json.dumps(payload), vapid_private_key=self.vapid,

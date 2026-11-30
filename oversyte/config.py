@@ -30,14 +30,29 @@ DEFAULTS = {
         "conceal_dwell_seconds": 0.35,
         "alert_threshold": 0.6,
         "person_cooldown_seconds": 30,
+        # What starts an AI review. "visits": every shelf visit is judged by the vision AI (needs the
+        # API key; falls back to "concealment" without one). "concealment": only the pose rules'
+        # reach -> carry -> conceal pattern, optionally double-checked by the AI.
+        "trigger": "visits",
+        "visit_merge_gap_seconds": 10,   # reaches closer than this are one visit
+        "visit_max_span_seconds": 18,    # longer visits are split into several clips
+        "visit_before_seconds": 2,       # clip starts this long before the first reach
+        "visit_after_seconds": 10,       # ...and ends this long after the last (where did the item go?)
     },
     # Second opinion from a vision AI before an alert reaches phones (oversyte/verify.py).
     # The API key is read from OPENAI_API_KEY / ANTHROPIC_API_KEY, never from this file.
     "verification": {
-        "enabled": False,
+        "enabled": True,        # only takes effect when the API key is set
         "provider": "openai",   # openai | anthropic
-        "model": None,          # default per provider: gpt-5 / claude-opus-5-5
-        "effort": "high",
+        "model": None,          # default per provider: gpt-5-mini / claude-opus-5-5
+        "effort": "low",
+        "max_reviews_per_camera_hour": 120,  # spending guard; 0 = no limit
+    },
+    # Customer accounts. Anyone can sign up and gets their own store; teammates are added by the owner.
+    "accounts": {
+        "allow_signup": True,
+        "max_cameras_per_store": 16,
+        "admin_emails": [],     # also see the Accuracy lab (members of store 1 always do, in team_mode)
     },
     "clips": {
         "pre_seconds": 6,
@@ -45,6 +60,7 @@ DEFAULTS = {
         "fps": 12,
         "max_width": 960,
         "retention_days": 30,
+        "buffer_seconds": 40,   # video kept in memory per camera: a whole shelf visit must fit
     },
     "cameras": [],
 }

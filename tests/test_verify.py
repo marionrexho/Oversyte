@@ -59,7 +59,7 @@ def incident(tmp_path, verdict):
     eng.notify = notified.append
     now = time.time()
     camera = SimpleNamespace(name="Aisle 1", frames_between=lambda a, b: [(now - 1 + i / 12, b"x") for i in range(12)])
-    worker = SimpleNamespace(id="aisle1", camera=camera, annotations=[])
+    worker = SimpleNamespace(id="aisle1", store_id=1, camera=camera, annotations=[])
     det = Detection(track_id=1, ts=now - 1, reach_ts=now - 2, score=0.65, region="pocket",
                     hand="left", reason="Reached into shelf, then left hand went to a pocket", box=(0, 0, 1, 1))
     ev = eng._make_incident(worker, det)

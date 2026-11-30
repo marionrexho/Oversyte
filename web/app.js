@@ -52,6 +52,10 @@
     { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
 
   const STATUS_LABEL = { new: "Needs review", theft: "Theft", false_alarm: "False alarm", dismissed: "Dismissed" };
+  const METHOD_LABEL = { pocket: "Pocket", bag: "Bag", waistband: "Waistband / clothing",
+    waistband_or_clothing: "Waistband / clothing", walked_out_with_item: "Walked out with item", cash: "Cash", other: "Other" };
+  const isOwner = () => state.me.role !== "staff";
+  const suspicious = (ev) => ev.level === "review";
 
   const svg = (paths) => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
   const I = {
@@ -155,6 +159,7 @@
     return `<div class="conf">Confidence <div class="meter ${score >= 0.75 ? "high" : score >= 0.6 ? "mid" : ""}"><i style="width:${p}%"></i></div><b>${p}%</b></div>`;
   };
   const statusPill = (ev) => ev.is_test ? `<span class="pill test">Test</span>`
+    : suspicious(ev) && ev.status === "new" ? `<span class="pill review">Suspicious</span>`
     : `<span class="pill ${esc(ev.status)}">${esc(STATUS_LABEL[ev.status])}</span>`;
 
 
@@ -262,7 +267,7 @@
       <div class="ov2">
         <section class="panel">
           <div class="panel-head"><h2>Recent alerts</h2>
-            <div class="tabs" id="chips">${[["", "All"], ["new", "To review"], ["theft", "Theft"], ["false_alarm", "False alarm"]]
+            <div class="tabs" id="chips">${[["", "All"], ["new", "To review"], ["level:review", "Suspicious"], ["theft", "Theft"], ["false_alarm", "False alarm"]]
               .map(([v, l]) => `<button class="chip ${state.filter === v ? "active" : ""}" data-f="${v}">${l}</button>`).join("")}</div>
           </div>
           <div class="alist" id="events"><div class="spinner"></div></div>
@@ -313,13 +318,14 @@
 
     const load = async (append = false) => {
       const q = new URLSearchParams({ limit: 20 });
-      if (state.filter) q.set("status", state.filter);
+      if (state.filter.startsWith("level:")) q.set("level", state.filter.slice(6));
+      else if (state.filter) q.set("status", state.filter);
       if (append && oldest) q.set("before", oldest);
       const events = await api("/api/events?" + q);
       if (!append) loadOverview().catch(() => {});
       if (!append && !events.length) {
         list.innerHTML = `<div class="alist-empty">${ICON.shield}<b>${state.filter ? "Nothing here" : "No alerts yet"}</b>
-          <span>${state.filter ? "No alerts match this filter." : "When someone conceals an item, it shows up here and on your team's phones."}</span></div>`;
+          <span>${state.filter ? "No alerts match this filter." : "Thefts show up here and on your team's phones. Suspicious moments the AI isn't sure about show up here only."}</span></div>`;
       } else {
         const html = events.map(alertRow).join("");
         if (append) list.insertAdjacentHTML("beforeend", html); else list.innerHTML = html;
@@ -355,10 +361,18 @@
       return `<div class="card stack"><div class="card-head"><span class="ico-tile amber">${I.eye}</span><div class="grow">
         <h2>AI review unavailable</h2><p>The alert was sent without a second opinion.</p></div></div></div>`;
     }
-    const verdict = ai.theft ? "Looks like theft" : ai.confidence === "low" ? "Unsure: please check" : "Probably not theft";
-    const tile = ai.theft ? "red" : ai.confidence === "low" ? "amber" : "green";
+    let verdict, tile, note;
+    if (ai.verdict) {
+      verdict = { theft: "Looks like theft", suspicious: "Suspicious: please check", normal: "Looks normal" }[ai.verdict] || ai.verdict;
+      tile = { theft: "red", suspicious: "amber" }[ai.verdict] || "green";
+      note = ai.verdict === "theft" ? " · phones were alerted" : ai.verdict === "suspicious" ? " · not sent to phones" : "";
+    } else {
+      verdict = ai.theft ? "Looks like theft" : ai.confidence === "low" ? "Unsure: please check" : "Probably not theft";
+      tile = ai.theft ? "red" : ai.confidence === "low" ? "amber" : "green";
+      note = ai.theft || ai.confidence === "low" ? "" : " · staff were not notified";
+    }
     return `<div class="card stack"><div class="card-head"><span class="ico-tile ${tile}">${I.eye}</span><div class="grow">
-        <h2>AI review: ${verdict}</h2><p>${esc(ai.confidence)} confidence${ai.theft || ai.confidence === "low" ? "" : " · staff were not notified"}</p></div></div>
+        <h2>AI review: ${verdict}</h2><p>${esc(ai.confidence)} confidence${note}</p></div></div>
       <p class="saw" style="margin:0">${esc(ai.description)}</p></div>`;
   }
 
@@ -368,7 +382,6 @@
     const media = ev.clip_url
       ? `<video src="${esc(ev.clip_url)}" controls autoplay muted loop playsinline ${ev.thumb_url ? `poster="${esc(ev.thumb_url)}"` : ""}></video>`
       : ev.thumb_url ? `<img src="${esc(ev.thumb_url)}" alt="">` : `<span class="muted small">No video for this alert</span>`;
-    const REGION = { pocket: "Pocket", bag: "Bag", waistband: "Waistband / clothing" };
     view.innerHTML = `
       <a class="back" href="#/">${ICON.back}All alerts</a>
       <div class="detail">
@@ -380,14 +393,14 @@
         <div class="stack">
           <div class="card stack">
             <div class="detail-title"><div class="grow">
-                <div class="eyebrow" style="margin-bottom:6px">${ev.is_test ? "Test alert" : "Possible theft"}</div>
+                <div class="eyebrow" style="margin-bottom:6px">${ev.is_test ? "Test alert" : suspicious(ev) ? "Suspicious activity" : "Possible theft"}</div>
                 <h1>${esc(ev.camera_name)}</h1></div>
-              ${ev.is_test ? `<span class="pill test">Test</span>` : `<span class="pill ${esc(ev.status)}" id="status-pill">${esc(STATUS_LABEL[ev.status])}</span>`}</div>
-            <p class="saw">${esc(ev.reason)}</p>
+              ${statusPill(ev).replace("<span ", '<span id="status-pill" ')}</div>
+            ${ev.ai?.description ? "" : `<p class="saw">${esc(ev.reason)}</p>`}
             ${meter(ev.score)}
             <div class="facts">
               <div class="fact"><small>When</small><span>${ago(ev.ts)}</span></div>
-              <div class="fact"><small>Concealed in</small><span>${esc(REGION[ev.region] || "–")}</span></div>
+              <div class="fact"><small>How</small><span>${esc(METHOD_LABEL[ev.region] || "–")}</span></div>
             </div>
           </div>
           ${aiReviewHTML(ev.ai)}
@@ -413,7 +426,7 @@
           false_alarm: on ? `${I.check}False alarm` : `${I.x}False alarm` }[b.dataset.s];
       });
       const pill = $("#status-pill", view);
-      if (pill) { pill.className = `pill ${status}`; pill.textContent = STATUS_LABEL[status]; }
+      if (pill && !ev.is_test) pill.outerHTML = statusPill({ ...ev, status }).replace("<span ", '<span id="status-pill" ');
     };
     paint(ev.status);
 
@@ -468,6 +481,7 @@
     if (!c.connected) return esc(c.error || "Offline");
     if (c.error) return esc(c.error);
     if (!c.ai_ready) return "Loading AI…";
+    if (c.ai_review_error) return "AI review is failing: " + esc(c.ai_review_error).slice(0, 80);
     return `AI active · ${c.analysis_ms} ms per frame`;
   }
   // static demo: a recorded camera loop with the AI's boxes drawn in, instead of a live stream
@@ -481,7 +495,7 @@
     const view = shell("cameras", `
       <a class="back" href="#/cameras">${ICON.back}All cameras</a>
       ${pageHead(DEMO ? "Camera" : "Live camera", esc(cam.name), `<span id="camline">${camLine(cam)}</span>`,
-        DEMO ? "" : `<div class="row">${cam.added_from === "dashboard" ? `<button class="btn ghost" id="remove">${I.trash}Remove</button>` : ""}
+        DEMO ? "" : `<div class="row">${cam.added_from === "dashboard" && isOwner() ? `<button class="btn ghost" id="remove">${I.trash}Remove</button>` : ""}
           <button class="btn" id="edit">${I.zone}Edit zones</button></div>`)}
       <div class="stack">
         <div class="live-wrap" id="wrap">${cam.video_url ? feedVideo(cam, "live") : `<img data-live id="live" src="/api/cameras/${enc}/live" alt="">`}
@@ -497,8 +511,8 @@
         <span><i style="background:#c8c8c8"></i>Idle</span><span><i style="background:#ffc800"></i>Reaching</span>
         <span><i style="background:#ff8c00"></i>Holding item</span><span><i style="background:#eb2828"></i>Concealing</span>
       </div>
-      <p class="small muted" style="margin:0"><b>Shelf zones</b> tell Oversyte where products are. Draw one over each shelf face this camera sees.
-        Without shelf zones, any outstretched arm counts as a reach, which gives more false alarms.
+      <p class="small muted" style="margin:0"><b>Shelf zones</b> tell Oversyte where products are. Draw one over each shelf face this camera sees:
+        every time someone reaches into one, Oversyte's AI watches what they do next. <b>A camera with no shelf zones isn't checked for theft.</b>
         <b>Ignore zones</b> cover areas like behind the counter, so staff aren't flagged.</p>
       <div><button class="btn small" id="test">${I.send}Send a test alert from this camera</button></div></div>`;
     const panel = $("#panel", view);
@@ -554,8 +568,9 @@
     const body = () => ({ ...f, port: f.port ? +f.port : null, channel: +f.channel || 1 });
     const stepsHTML = () => `<ol class="wiz-steps">${STEPS.map((s, i) =>
       `<li class="${i + 1 < step ? "done" : i + 1 === step ? "on" : ""}"><i>${i + 1 < step ? I.check : i + 1}</i>${s}</li>`).join("")}</ol>`;
-    const networkNote = `<div class="banner info" style="margin:0">${I.wifi}<div>Oversyte connects from this server to the camera, so it must be able to reach it:
-      on the same network as this computer, or through a <b>Tailscale</b> connection to the store. Connecting Hikvision cameras straight over the internet, with nothing to set up at the store, is coming soon.</div></div>`;
+    const networkNote = `<div class="banner info" style="margin:0">${I.wifi}<div>Oversyte's servers connect to your camera over the internet, so it must be reachable from outside the store:
+      use the store's <b>public IP address or DDNS name</b>, with your router forwarding the RTSP port (usually 554) to the camera or recorder.
+      Not sure how? Contact us and we'll set it up with you.</div></div>`;
 
     const read = () => $$("[data-f]", wiz).forEach((el) => {
       f[el.dataset.f] = el.type === "checkbox" ? el.checked : el.value.trim();
@@ -575,7 +590,7 @@
           <label class="field"><span>Camera name (shown on alerts)</span><input type="text" data-f="name" maxlength="60" placeholder="Aisle 1" value="${esc(f.name)}"></label>
           ${other ? `<label class="field"><span>Stream address</span><input type="text" data-f="url" placeholder="rtsp://user:password@192.168.1.64:554/stream" value="${esc(f.url)}" autocomplete="off" spellcheck="false"></label>` : `
           <div class="form-grid">
-            <label class="field"><span>IP address</span><input type="text" data-f="host" placeholder="192.168.1.64" value="${esc(f.host)}" inputmode="decimal" autocomplete="off" spellcheck="false"></label>
+            <label class="field"><span>Address (public IP or DDNS name)</span><input type="text" data-f="host" placeholder="203.0.113.25 or mystore.ddns.net" value="${esc(f.host)}" inputmode="decimal" autocomplete="off" spellcheck="false"></label>
             <label class="field"><span>Camera number</span><input type="text" data-f="channel" value="${esc(f.channel)}" inputmode="numeric"><small class="muted">1 for a single camera; its channel on a recorder</small></label>
             <label class="field"><span>Username</span><input type="text" data-f="username" value="${esc(f.username)}" autocomplete="off" spellcheck="false"></label>
             <label class="field"><span>Password</span><input type="password" data-f="password" value="${esc(f.password)}" autocomplete="new-password"></label>
@@ -1331,24 +1346,34 @@
           ${DEMO ? `<p class="small muted">Available in the installed product.</p>` : `<a class="btn" href="/api/export.zip">${I.download}Download labeled clips (.zip)</a>`}
         </div>
         <div class="card stack">
-          <div class="card-head"><span class="ico-tile violet">${I.lock}</span><div class="grow"><h2>Account</h2>
-            <p>Signed in to ${esc(state.me.store_name)}.</p></div></div>
+          <div class="card-head"><span class="ico-tile violet">${I.store}</span><div class="grow"><h2>Account</h2>
+            <p>${esc(state.me.user?.name || "")}${state.me.user?.email ? ` · ${esc(state.me.user.email)}` : ""} · ${isOwner() ? "Owner" : "Staff"} of ${esc(state.me.store_name)}</p></div></div>
+          ${DEMO || !isOwner() ? "" : `<form class="row" id="storeform"><label class="field grow" style="margin:0"><span>Store name</span>
+            <input type="text" name="store" value="${esc(state.me.store_name)}" minlength="2" maxlength="60" required></label>
+            <button class="btn small" type="submit" style="align-self:flex-end">Save</button></form>`}
+          ${DEMO || !state.me.user?.id ? "" : `<details class="adv"><summary>Change password</summary>
+            <form class="stack" id="pwform" style="margin-top:12px">
+              <label class="field"><span>Current password</span><input type="password" name="current" required autocomplete="current-password"></label>
+              <label class="field"><span>New password (at least 8 characters)</span><input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+              <button class="btn primary" type="submit">Change password</button></form></details>`}
           <button class="btn" id="logout">${I.logout}Sign out</button>
         </div>
         ${DEMO ? "" : `<div class="card stack">
           <div class="card-head"><span class="ico-tile violet">${I.lock}</span><div class="grow"><h2>Team</h2>
-            <p>People who can sign in to this dashboard. Only add staff you trust: they see every clip.</p></div></div>
+            <p>People who can sign in to ${esc(state.me.store_name)}. Staff can watch cameras and review alerts; owners can also manage the team and remove cameras.</p></div></div>
           ${users.length ? `<div class="list">${users.map((u) => `<div class="item"><div class="grow"><b>${esc(u.name)}</b>
-            <div class="small muted">${esc(u.email)}${u.id === meId ? " · you" : ""}</div></div>
-            ${u.id === meId || users.length < 2 ? "" : `<button class="linkbtn danger small" data-user="${u.id}">Remove</button>`}</div>`).join("")}</div>` : ""}
-          <details class="adv" id="adduser"><summary>Add a team member</summary>
+            <div class="small muted">${esc(u.email)} · ${u.role === "staff" ? "Staff" : "Owner"}${u.id === meId ? " · you" : ""}</div></div>
+            ${!isOwner() || u.id === meId ? "" : `<button class="linkbtn small" data-reset="${u.id}">Reset password</button>
+              <button class="linkbtn danger small" data-user="${u.id}">Remove</button>`}</div>`).join("")}</div>` : ""}
+          ${isOwner() ? `<details class="adv" id="adduser"><summary>Add a team member</summary>
             <form class="stack" id="userform" style="margin-top:12px">
               <label class="field"><span>Name</span><input type="text" name="name" required maxlength="60"></label>
               <label class="field"><span>Email</span><input type="text" name="email" required inputmode="email" autocomplete="off"></label>
               <label class="field"><span>Temporary password (at least 8 characters)</span><input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+              <label class="field"><span>Role</span><select name="role"><option value="staff">Staff: watch cameras and review alerts</option><option value="owner">Owner: also manage the team and cameras</option></select></label>
               <button class="btn primary" type="submit">${I.plus}Add team member</button>
-              <p class="small muted" style="margin:0">Give them the email and password in person; they sign in at this dashboard's address.</p>
-            </form></details>
+              <p class="small muted" style="margin:0">Give them the email and temporary password; they sign in at ${esc(location.host)} and can change it in Settings.</p>
+            </form></details>` : ""}
         </div>`}
       </div>`;
 
@@ -1377,7 +1402,7 @@
       btn.disabled = true;
       try {
         const u = await api("/api/users", { method: "POST",
-          body: { name: fd.name.value.trim(), email: fd.email.value.trim(), password: fd.password.value } });
+          body: { name: fd.name.value.trim(), email: fd.email.value.trim(), password: fd.password.value, role: fd.role.value } });
         toast(`${u.name} can now sign in`); settingsView();
       } catch (err) { handleErr(err); btn.disabled = false; }
     });
@@ -1385,6 +1410,28 @@
       const u = users.find((x) => x.id === +b.dataset.user);
       if (!confirm(`Remove ${u.name}'s account? They won't be able to sign in any more.`)) return;
       try { await api(`/api/users/${u.id}`, { method: "DELETE" }); toast(`${u.name} removed`); settingsView(); }
+      catch (err) { handleErr(err); }
+    }));
+    $("#storeform", s)?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const r = await api("/api/store", { method: "PATCH", body: { name: e.target.elements.store.value.trim() } });
+        state.me.store_name = r.store_name; toast("Store name saved"); settingsView();
+      } catch (err) { handleErr(err); }
+    });
+    $("#pwform", s)?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = e.target.elements;
+      try {
+        await api("/api/me/password", { method: "POST", body: { current: fd.current.value, password: fd.password.value } });
+        toast("Password changed"); e.target.reset();
+      } catch (err) { handleErr(err); }
+    });
+    $$("[data-reset]", s).forEach((b) => (b.onclick = async () => {
+      const u = users.find((x) => x.id === +b.dataset.reset);
+      const pw = prompt(`New temporary password for ${u.name} (at least 8 characters):`);
+      if (!pw) return;
+      try { await api(`/api/users/${u.id}/password`, { method: "PUT", body: { password: pw } }); toast(`Password reset for ${u.name}`); }
       catch (err) { handleErr(err); }
     }));
     $("#logout", s).onclick = async () => { await api("/api/logout", { method: "POST" }); state.me.authed = false; renderLogin(); };
@@ -1407,7 +1454,7 @@
       const [latest] = await api("/api/events?limit=1");
       if (latest) {
         if (state.newestTs && latest.ts > state.newestTs && !location.hash.startsWith("#/event/")) {
-          toast(`Possible theft: ${latest.camera_name}. Tap to view.`, { alert: true, ms: 10000,
+          toast(`${suspicious(latest) ? "Suspicious activity" : "Possible theft"}: ${latest.camera_name}. Tap to view.`, { alert: true, ms: 10000,
             onClick: () => (location.hash = `#/event/${latest.id}`) });
         }
         state.newestTs = Math.max(state.newestTs, latest.ts);

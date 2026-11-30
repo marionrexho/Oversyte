@@ -1,0 +1,16 @@
+[Unit]
+Description=Oversyte theft detection
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/oversyte
+# OPENAI_API_KEY=... lives here, readable only by root (see deploy/SERVER.md)
+EnvironmentFile=/etc/oversyte.env
+ExecStart=/home/ubuntu/oversyte/.venv/bin/python run.py --config config.yaml
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

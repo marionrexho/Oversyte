@@ -1,4 +1,8 @@
-"""Runs cameras + analysis, turns detections into incidents (clip + DB row + push)."""
+"""Runs cameras + analysis, turns what they see into incidents (clip + DB row + push).
+
+Each camera belongs to a store (customer account); its incidents and phone alerts go to that store only.
+With trigger "visits" (the default when an AI key is set) every shelf visit is judged by the vision AI;
+otherwise the pose rules' concealment pattern raises alerts directly."""
 from __future__ import annotations
 
 import json
@@ -18,8 +22,9 @@ from .camera_setup import CameraList
 from .clips import write_clip
 from .concealment import ConcealmentDetector, Detection
 from .push import Pusher
-from .storage import Store
-from .verify import Verifier, pick_frames, should_alert
+from .storage import HOME_STORE, Store
+from .verify import Verifier, pick_frames, should_alert, visit_action, visit_evidence
+from .visits import Visit, VisitTracker
 
 log = logging.getLogger("oversyte.engine")
 
@@ -70,13 +75,16 @@ class CameraWorker:
         fps = float(engine.cfg["detection"]["analysis_fps"])
         self.added_from = cam_cfg.get("added_from", "config")
         self.brand = cam_cfg.get("brand")
+        self.store_id = int(cam_cfg.get("store_id") or HOME_STORE)
         self.camera = Camera(cam_cfg, engine.cfg["clips"], analysis_fps=fps)
         self.detector = ConcealmentDetector(engine.cfg["detection"])
+        self.visits = VisitTracker(engine.cfg["detection"]) if engine.mode == "visits" else None
         self.interval = 1.0 / fps
         # Empty aisle: check less often. Full rate resumes on the next frame with a person in it.
         idle_fps = float(engine.cfg["detection"].get("idle_analysis_fps") or fps)
         self.idle_interval = 1.0 / min(idle_fps, fps)
-        keep = engine.cfg["clips"]["pre_seconds"] + engine.cfg["clips"]["post_seconds"] + 10
+        clips = engine.cfg["clips"]
+        keep = max(clips["pre_seconds"] + clips["post_seconds"] + 10, float(clips.get("buffer_seconds") or 0))
         self.annotations: deque[tuple[float, dict]] = deque(maxlen=int(keep * fps) + 10)
         self.last_result = None  # (ts, persons, items, bags)
         self.analysis_ms = 0.0
@@ -137,10 +145,22 @@ class CameraWorker:
         self.annotations.append((ts, {p.track_id: p.box for p in persons}))
         self.last_result = (ts, persons, items, bags)
         self.analysis_ms = ms
-        self.active = bool(persons) or self.detector.busy()
+        self.active = bool(persons) or self.detector.busy() or bool(self.visits and self.visits.busy())
+        if self.visits is not None:  # the AI judges every shelf visit; the rules only drive the live overlay
+            for v in self.visits.update(ts, persons, zones["shelf"], zones["ignore"]):
+                self.engine.on_visit(self, v)
+            return
         for d in dets:
             log.info("[%s] DETECTION track=%s score=%.2f %s", self.id, d.track_id, d.score, d.reason)
             self.engine.on_detection(self, d)
+
+    def box_at(self, track_id: int, ts: float, max_gap: float = 1.5):
+        """Where this person was at ts (frame pixels), from the analysed frames."""
+        best = None
+        for t, boxes in list(self.annotations):
+            if track_id in boxes and abs(t - ts) <= max_gap and (best is None or abs(t - ts) < best[0]):
+                best = (abs(t - ts), boxes[track_id])
+        return None if best is None else tuple(float(v) for v in best[1])
 
     # ---------- live view ----------
     def overlay_jpeg(self) -> bytes | None:
@@ -194,6 +214,8 @@ class CameraWorker:
             "size": self.camera.frame_size,
             "added_from": self.added_from,
             "brand": self.brand,
+            "ai_review": self.engine.mode == "visits",
+            "ai_review_error": self.engine.verifier.last_error if self.engine.mode == "visits" else None,
         }
 
 
@@ -207,7 +229,11 @@ class Engine:
         self.thumbs_dir = self.data_dir / "thumbs"
         self.zones = Zones(self.data_dir / "zones.json")
         self.verifier = Verifier(cfg.get("verification"))
-        self.camera_list = CameraList(self.data_dir / "cameras.json")  # added from the dashboard
+        trigger = cfg["detection"].get("trigger", "visits")
+        self.mode = "visits" if trigger == "visits" and self.verifier.enabled else "concealment"
+        if trigger == "visits" and self.mode != "visits":
+            log.warning("Shelf-visit AI review needs %s; using the concealment rules instead",
+                        self.verifier.key_var)
         self.object_model = None
         self.scheduler: Scheduler | None = None
         self.workers: dict[str, CameraWorker] = {}
@@ -227,7 +253,8 @@ class Engine:
         for cam in self.cfg["cameras"]:
             if cam.get("enabled", True):
                 self._start_worker(dict(cam, added_from="config"))
-        for cam in self.camera_list.all():
+        self._import_camera_list()
+        for cam in self.store.list_cameras():
             if cam["id"] not in self.workers:
                 self._start_worker(dict(cam, added_from="dashboard"))
         threading.Thread(target=self._housekeeping, daemon=True, name="housekeeping").start()
@@ -247,8 +274,23 @@ class Engine:
         w.start()
         return w
 
-    def add_camera(self, name: str, source: str, brand: str) -> "CameraWorker":
-        cam = self.camera_list.add(name, source, brand, taken=set(self.workers))
+    def _import_camera_list(self):
+        """Cameras added from the dashboard used to live in data/cameras.json (one store)."""
+        old = CameraList(self.data_dir / "cameras.json")
+        cams = old.all()
+        if not cams:
+            return
+        for cam in cams:
+            if not self.store.get_camera(cam["id"]):
+                self.store.add_camera(HOME_STORE, cam["name"], cam["source"], cam.get("brand"), cam_id=cam["id"])
+        old.path.rename(old.path.with_suffix(".json.imported"))
+        log.info("moved %d camera(s) from cameras.json into the database", len(cams))
+
+    def store_workers(self, store_id: int) -> list["CameraWorker"]:
+        return [w for w in self.workers.values() if w.store_id == store_id]
+
+    def add_camera(self, store_id: int, name: str, source: str, brand: str) -> "CameraWorker":
+        cam = self.store.add_camera(store_id, name, source, brand)
         return self._start_worker(dict(cam, added_from="dashboard"))
 
     def remove_camera(self, cam_id: str) -> bool:
@@ -256,7 +298,7 @@ class Engine:
         w = self.workers.get(cam_id)
         if not w or w.added_from != "dashboard":
             return False
-        self.camera_list.remove(cam_id)
+        self.store.delete_camera(cam_id)
         with self._workers_lock:
             self.workers = {k: v for k, v in self.workers.items() if k != cam_id}
         w.stop()
@@ -284,6 +326,7 @@ class Engine:
             ok = False
         ev = {
             "id": eid,
+            "store_id": worker.store_id,
             "camera_id": worker.id,
             "camera_name": worker.camera.name,
             "ts": event_ts,
@@ -310,6 +353,54 @@ class Engine:
             self.notify(ev)
         return ev
 
+    def on_visit(self, worker: CameraWorker, visit: Visit):
+        if not self.verifier.allow(worker.id):
+            log.warning("[%s] skipped a shelf visit: over max_reviews_per_camera_hour", worker.id)
+            return
+        threading.Thread(target=self._review_visit, args=(worker, visit), daemon=True).start()
+
+    def _review_visit(self, worker: CameraWorker, visit: Visit) -> dict | None:
+        """Ask the AI about one shelf visit; save (and maybe push) it if it isn't normal shopping."""
+        frames = worker.camera.frames_between(visit.start, visit.end)
+        evidence = visit_evidence(frames, visit, worker.box_at)
+        if not evidence:
+            return None
+        verdict = self.verifier.review_visit(evidence)
+        action = visit_action(verdict)
+        log.info("[%s] shelf visit %.0f s: %s", worker.id, visit.end - visit.start,
+                 verdict.get("error") or f"{verdict.get('verdict')} ({verdict.get('confidence')})")
+        if action is None:
+            return None
+        eid = uuid.uuid4().hex
+        clip_name, thumb_name = f"{eid}.mp4", f"{eid}.jpg"
+        try:
+            ok = write_clip(frames, self.clips_dir / clip_name, self.thumbs_dir / thumb_name,
+                            self.cfg["clips"]["fps"], visit.first, visit.main_track(),
+                            list(worker.annotations), worker.camera.name)
+        except Exception:
+            log.exception("clip encoding failed")
+            ok = False
+        method = verdict.get("method")
+        ev = {
+            "id": eid,
+            "store_id": worker.store_id,
+            "camera_id": worker.id,
+            "camera_name": worker.camera.name,
+            "ts": visit.first,
+            "score": {"high": 0.9, "medium": 0.75, "low": 0.6}.get(verdict.get("confidence"), 0.6),
+            "region": None if method in (None, "none") else method,
+            "reason": verdict.get("description") or "Suspicious activity at a shelf",
+            "clip": clip_name if ok else None,
+            "thumb": thumb_name if ok and (self.thumbs_dir / thumb_name).exists() else None,
+            "is_test": 0,
+            "level": action,
+            "ai": json.dumps(verdict),
+        }
+        self.store.add_event(ev)
+        if action == "alert":
+            self.notify(ev)
+        return ev
+
     def notify(self, ev: dict):
         from .server import signed_thumb_url  # avoid import cycle
         title = ("TEST: " if ev["is_test"] else "") + f"Possible theft: {ev['camera_name']}"
@@ -322,7 +413,7 @@ class Engine:
             "image": signed_thumb_url(ev["thumb"]) if ev["thumb"] else None,
             "ts": ev["ts"],
         }
-        result = self.pusher.send_all(payload)
+        result = self.pusher.send_all(payload, ev.get("store_id") or HOME_STORE)
         log.info("alert %s pushed: %s", ev["id"], result)
         for fn in list(self.listeners):
             try:
@@ -331,10 +422,12 @@ class Engine:
                 pass
         return result
 
-    def test_alert(self, camera_id: str | None = None) -> dict:
-        worker = self.workers.get(camera_id) if camera_id else next(iter(self.workers.values()), None)
+    def test_alert(self, store_id: int = HOME_STORE, camera_id: str | None = None) -> dict:
+        mine = {w.id: w for w in self.store_workers(store_id)}
+        worker = mine.get(camera_id) if camera_id else next(iter(mine.values()), None)
         if worker is None:
-            ev = {"id": uuid.uuid4().hex, "camera_id": "-", "camera_name": "Test", "ts": time.time(),
+            ev = {"id": uuid.uuid4().hex, "store_id": store_id, "camera_id": "-", "camera_name": "Test",
+                  "ts": time.time(),
                   "score": 1.0, "region": None, "reason": "Test alert (no camera connected)",
                   "clip": None, "thumb": None, "is_test": 1}
             self.store.add_event(ev)

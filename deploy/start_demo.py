@@ -51,6 +51,7 @@ def main():
         "store_name": os.environ.get("DEMO_STORE", "Demo Gas Station"),
         "dashboard_password": password,
         "team_mode": False,
+        "accounts": {"allow_signup": False},  # the demo is a shared password, not customer accounts
         "data_dir": str(WORK / "data"),
         "eval_dir": str(WORK / "eval"),
         "server": {"host": "0.0.0.0", "port": int(os.environ.get("PORT", 7860))},

@@ -1,0 +1,8 @@
+# HTTPS for Oversyte. Replace the domain with yours; Caddy gets the certificate by itself.
+app.oversyte.com {
+	encode gzip
+	reverse_proxy 127.0.0.1:8000 {
+		# live camera views are long-running streams
+		flush_interval -1
+	}
+}

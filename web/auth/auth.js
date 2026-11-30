@@ -15,6 +15,7 @@
     eyeOff: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 3 18 18"></path><path d="M10.6 10.6a3 3 0 0 0 4.2 4.2"></path><path d="M9.9 5.4A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a17.7 17.7 0 0 1-3.7 4.8"></path><path d="M6.1 6.1C3.7 8.1 2 12 2 12s3.5 7 10 7c1 0 1.9-.1 2.8-.3"></path></svg>`,
     check: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>`,
     chevron: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg>`,
+    store: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10l2-6h16l2 6z"></path><path d="M4 10v10h16V10"></path><path d="M10 20v-5h4v5"></path></svg>`,
     shield: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 20 6v6c0 5-3.2 8.6-8 11-4.8-2.4-8-6-8-11V6l8-3Z"></path><path d="M9 12l2 2 4-4"></path></svg>`,
   };
 
@@ -60,18 +61,18 @@
         gotoNext();
         return;
       }
-      if (me.store_name && $("#store-name")) $("#store-name").textContent = me.store_name;
-      if (me.store_name && $("#store-name-inline")) $("#store-name-inline").textContent = me.store_name;
-      // Only the store's first account can sign up; everyone else is added from Settings -> Team.
+      // Anyone can create a store's account (unless sign-up is switched off); staff are added
+      // by their store's owner in Settings -> Team.
       const sw = $(".auth-switch");
       if (page === "login" && sw) {
-        if (me.signup_open) sw.innerHTML = `Setting up this store? <a href="/auth/signup">Create the owner account</a>`;
-        else sw.textContent = "Need an account? Ask your store owner to add you.";
+        sw.innerHTML = me.signup_open
+          ? `New to Oversyte? <a href="/auth/signup">Create your store's account</a><br><span class="muted">Staff: ask your store owner to add you.</span>`
+          : "Need an account? Ask your store owner to add you.";
       }
       if (page === "signup" && me.signup_open === false && form) {
         form.innerHTML = `<img class="logo" src="/brand/oversyte-logo-sm.png" alt="Oversyte">
-          <div class="auth-heading"><h2>Ask your store owner</h2>
-          <p>This store already has an owner account. They can add you in Settings → Team.</p></div>
+          <div class="auth-heading"><h2>Sign-up is closed</h2>
+          <p>If your store already uses Oversyte, ask the owner to add you in Settings → Team.</p></div>
           <a class="btn primary block signin" href="/auth/login">Go to sign in</a>`;
       }
     } catch (_) {}
@@ -99,12 +100,13 @@
     submit.disabled = true;
     try {
       if (page === "signup") {
+        const store_name = fields.store_name.value.trim();
         const name = fields.name.value.trim();
         const email = fields.email.value.trim();
         const pass = fields.password.value;
         const confirm = fields.confirm_password.value;
         if (pass !== confirm) throw new Error("Passwords do not match");
-        await api("/api/signup", { name, email, password: pass });
+        await api("/api/signup", { name, email, password: pass, store_name });
       } else {
         await api("/api/login", { email: fields.email.value.trim(), password: fields.password.value });
       }

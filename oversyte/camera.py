@@ -35,7 +35,8 @@ class Camera(threading.Thread):
         # are turned into pictures: enough for the clip buffer and for the AI. Converting and
         # resizing every frame of a 25-30 fps camera was most of the capture CPU cost.
         self.use_fps: float = max(self.buffer_fps, float(analysis_fps))
-        seconds = float(clip_cfg["pre_seconds"]) + float(clip_cfg["post_seconds"]) + 8
+        seconds = max(float(clip_cfg["pre_seconds"]) + float(clip_cfg["post_seconds"]) + 8,
+                      float(clip_cfg.get("buffer_seconds") or 0))
         self._buffer: deque[tuple[float, bytes]] = deque(maxlen=int(seconds * self.buffer_fps))
         self._lock = threading.Lock()
         self._latest: np.ndarray | None = None

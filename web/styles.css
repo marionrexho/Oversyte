@@ -274,6 +274,9 @@ input[type=checkbox] { accent-color: var(--navy); }
 .pill.theft { background: var(--danger); color: #fff; border-color: var(--danger); }
 .pill.false_alarm { background: var(--ok-bg); color: var(--ok); border-color: #bfe6d4; }
 .pill.test { background: var(--warn-bg); color: var(--warn); border-color: #f1d9a8; }
+.pill.review { background: var(--warn-bg); color: var(--warn); border-color: #f1d9a8; }
+.pill.review::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
+.arow-top .pill.review::before { width: 5px; height: 5px; }
 .pill.glass { background: rgba(255, 255, 255, .92); color: var(--text); border-color: transparent; }
 
 /* ---------- alerts grid ---------- */
