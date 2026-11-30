@@ -122,6 +122,13 @@ def test_ignore_zone_suppresses():
 
 
 def test_fallback_without_zones():
-    # no shelf zones: an outstretched arm counts as a reach
-    out, _ = run([(0.8, (330, 210)), (0.4, (260, 280)), (0.8, POCKET), (1, HANG)], shelf=[])
+    # zones not required: an outstretched arm counts as a reach
+    script = [(0.8, (330, 210)), (0.4, (260, 280)), (0.8, POCKET), (1, HANG)]
+    out, _ = run(script, shelf=[], cfg={**CFG, "require_shelf_zones": False})
     assert len(out) == 1 and "Reached out" in out[0].reason
+
+
+def test_no_zones_no_alert_by_default():
+    # zones required (the default): the same movement without zones raises nothing
+    out, _ = run([(0.8, (330, 210)), (0.4, (260, 280)), (0.8, POCKET), (1, HANG)], shelf=[])
+    assert out == []

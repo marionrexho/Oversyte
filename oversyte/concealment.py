@@ -158,6 +158,9 @@ class ConcealmentDetector:
         self.dwell = float(cfg["conceal_dwell_seconds"])
         self.threshold = float(cfg["alert_threshold"])
         self.cooldown = float(cfg["person_cooldown_seconds"])
+        # Without shelf zones, "reach" can only be guessed from an outstretched arm, which on test
+        # footage caused about a fifth of all false alarms. By default a camera angle needs zones.
+        self.require_zones = bool(cfg.get("require_shelf_zones", True))
         self.max_conceal = self.dwell + 2.0
         self.tracks: dict[int, TrackState] = {}
         self.below_threshold: list[Detection] = []  # kept for debugging/tuning
@@ -211,6 +214,8 @@ class ConcealmentDetector:
     def _step(self, h: HandState, hand, p, ts, g, items, bags, shelf_polys) -> Detection | None:
         if shelf_polys:
             on_shelf, fallback = in_polygons(p, shelf_polys), False
+        elif self.require_zones:
+            on_shelf, fallback = False, False  # no zones drawn for this view: no reaches counted
         else:
             on_shelf, fallback = arm_extended(p, g), True
 

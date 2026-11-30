@@ -21,6 +21,7 @@ DEFAULTS = {
         "device": "cpu",
         "analysis_fps": 6,
         "idle_analysis_fps": 2,     # while nobody is in view: enough to notice someone walking in
+        "require_shelf_zones": True,  # false: guess reaches from an outstretched arm where no zones are drawn
         "imgsz": 640,
         "person_conf": 0.4,
         "object_conf": 0.25,

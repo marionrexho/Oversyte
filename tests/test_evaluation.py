@@ -24,7 +24,10 @@ THEFT = [(2, HANG), (0.8, ON_SHELF), (0.4, (280, 280)), (0.8, POCKET), (2, HANG)
 
 
 def labels(events, done=True):
-    return {**ev.empty_labels(), "events": events, "shelf": SHELF_N, "done": done}
+    # the shelf zone goes in the (single) camera angle; a top-level "shelf" key is only read when
+    # a label file has no angles at all, so it was silently ignored here before
+    return {**ev.empty_labels(), "events": events, "done": done,
+            "scenes": [{"start": 0.0, "shelf": SHELF_N, "ignore": []}]}
 
 
 def test_theft_caught():
