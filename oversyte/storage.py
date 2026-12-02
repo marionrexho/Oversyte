@@ -13,7 +13,11 @@ import time
 import uuid
 from pathlib import Path
 
-STATUSES = ("new", "theft", "false_alarm", "dismissed")
+STATUSES = ("new", "escalated", "theft", "false_alarm", "dismissed")
+# Incident queue tabs -> statuses
+VIEWS = {"open": ("new", "escalated"), "confirmed": ("theft",), "dismissed": ("false_alarm", "dismissed")}
+# confidence label -> score range [lo, hi)
+CONFIDENCE = {"high": (0.85, 9.0), "medium": (0.7, 0.85), "low": (0.0, 0.7)}
 LEVELS = ("alert", "review")  # alert: phones were notified; review: the AI found it suspicious, dashboard only
 ROLES = ("owner", "staff")
 HOME_STORE = 1
@@ -71,6 +75,8 @@ MIGRATIONS = [
     ("users", "store_id", "INTEGER"),
     ("users", "role", "TEXT NOT NULL DEFAULT 'owner'"),
     ("push_subs", "store_id", "INTEGER"),
+    ("events", "reviewed_by", "TEXT"),   # who last changed the status (audit trail)
+    ("events", "assignee", "TEXT"),      # team member the incident is assigned to
 ]
 
 
@@ -159,9 +165,10 @@ class Store:
             return None
         return ev
 
-    def list_events(self, store_id: int | None, status: str | None = None, before: float | None = None,
-                    limit: int = 50, level: str | None = None) -> list[dict]:
-        sql, args = "SELECT * FROM events WHERE 1=1", []
+    @staticmethod
+    def _where(store_id, status=None, level=None, before=None, view=None, camera_id=None, since=None,
+               confidence=None, region=None):
+        sql, args = " WHERE 1=1", []
         if store_id is not None:
             sql += " AND store_id = ?"
             args.append(store_id)
@@ -171,21 +178,83 @@ class Store:
         if status:
             sql += " AND status = ?"
             args.append(status)
+        if view in VIEWS:
+            sql += f" AND status IN ({','.join('?' * len(VIEWS[view]))})"
+            args += list(VIEWS[view])
         if before:
             sql += " AND ts < ?"
             args.append(before)
-        sql += " ORDER BY ts DESC LIMIT ?"
-        args.append(limit)
-        return self._all(sql, args)
+        if since:
+            sql += " AND ts >= ?"
+            args.append(since)
+        if camera_id:
+            sql += " AND camera_id = ?"
+            args.append(camera_id)
+        if confidence in CONFIDENCE:
+            sql += " AND score >= ? AND score < ?"
+            args += list(CONFIDENCE[confidence])
+        if region:
+            sql += " AND region = ?" if region != "none" else " AND region IS NULL"
+            if region != "none":
+                args.append(region)
+        return sql, args
 
-    def review(self, eid: str, status: str | None, notes: str | None):
+    def list_events(self, store_id: int | None, status: str | None = None, before: float | None = None,
+                    limit: int = 50, level: str | None = None, **filters) -> list[dict]:
+        where, args = self._where(store_id, status, level, before, **filters)
+        return self._all(f"SELECT * FROM events{where} ORDER BY ts DESC LIMIT ?", [*args, limit])
+
+    def counts(self, store_id: int, **filters) -> dict:
+        """Incident queue tab counts (open / confirmed / dismissed / all) under the same filters."""
+        out = {}
+        for view in (*VIEWS, "all"):
+            where, args = self._where(store_id, view=view if view != "all" else None, **filters)
+            out[view] = self._one(f"SELECT COUNT(*) n FROM events{where} AND is_test = 0", args)["n"]
+        return out
+
+    def kpis(self, store_id: int, now: float | None = None) -> dict:
+        """Numbers for the overview strip, each with the previous period for comparison."""
+        now = now or time.time()
+        day, week, month = 86400, 7 * 86400, 30 * 86400
+
+        def n(where, *args):
+            return self._one(f"SELECT COUNT(*) n FROM events WHERE store_id = ? AND is_test = 0 AND {where}",
+                             (store_id, *args))["n"]
+
+        def avg_review(t0, t1):
+            r = self._one("SELECT AVG(reviewed_at - ts) a FROM events WHERE store_id = ? AND is_test = 0 "
+                          "AND reviewed_at IS NOT NULL AND status != 'new' AND ts >= ? AND ts < ?", (store_id, t0, t1))
+            return round(r["a"]) if r and r["a"] is not None else None
+
+        return {
+            "open": n("status IN ('new', 'escalated')"),
+            "last_24h": n("ts >= ?", now - day), "prev_24h": n("ts >= ? AND ts < ?", now - 2 * day, now - day),
+            "last_7d": n("ts >= ?", now - week), "prev_7d": n("ts >= ? AND ts < ?", now - 2 * week, now - week),
+            "theft_30d": n("status = 'theft' AND ts >= ?", now - month),
+            "prev_theft_30d": n("status = 'theft' AND ts >= ? AND ts < ?", now - 2 * month, now - month),
+            "avg_review_s": avg_review(now - month, now), "prev_avg_review_s": avg_review(now - 2 * month, now - month),
+        }
+
+    def open_by_camera(self, store_id: int) -> dict:
+        rows = self._all("SELECT camera_id, COUNT(*) n FROM events WHERE store_id = ? AND is_test = 0 "
+                         "AND status IN ('new', 'escalated') GROUP BY camera_id", (store_id,))
+        return {r["camera_id"]: r["n"] for r in rows}
+
+    def event_times(self, store_id: int, since: float) -> list[float]:
+        return [r["ts"] for r in self._all("SELECT ts FROM events WHERE store_id = ? AND is_test = 0 AND ts >= ?",
+                                           (store_id, since))]
+
+    def review(self, eid: str, status: str | None, notes: str | None, by: str | None = None,
+               assignee: str | None = None):
         if status is not None:
             if status not in STATUSES:
                 raise ValueError("bad status")
-            self._exec("UPDATE events SET status = ?, reviewed_at = ? WHERE id = ?",
-                       (status, time.time(), eid))
+            self._exec("UPDATE events SET status = ?, reviewed_at = ?, reviewed_by = ? WHERE id = ?",
+                       (status, time.time(), by, eid))
         if notes is not None:
             self._exec("UPDATE events SET notes = ? WHERE id = ?", (notes, eid))
+        if assignee is not None:
+            self._exec("UPDATE events SET assignee = ? WHERE id = ?", (assignee or None, eid))
 
     def delete_event(self, eid: str):
         self._exec("DELETE FROM events WHERE id = ?", (eid,))

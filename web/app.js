@@ -51,7 +51,7 @@
   const fullTime = (ts) => new Date(ts * 1000).toLocaleString(undefined,
     { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
 
-  const STATUS_LABEL = { new: "Needs review", theft: "Theft", false_alarm: "Not theft", dismissed: "Dismissed" };
+  const STATUS_LABEL = { new: "Needs review", escalated: "Escalated", theft: "Theft", false_alarm: "Not theft", dismissed: "Dismissed" };
   const METHOD_LABEL = { pocket: "Pocket", bag: "Bag", waistband: "Waistband / clothing",
     waistband_or_clothing: "Waistband / clothing", walked_out_with_item: "Walked out with item", cash: "Cash", other: "Other" };
   const isOwner = () => state.me.role !== "staff";
@@ -78,6 +78,19 @@
     store: svg(`<path d="M2 10l2-6h16l2 6z"/><path d="M4 10v10h16V10"/><path d="M10 20v-5h4v5"/>`),
     plus: svg(`<path d="M12 5v14"/><path d="M5 12h14"/>`),
     wifi: svg(`<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><path d="M12 20h.01"/>`),
+    panel: svg(`<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>`),
+    home: svg(`<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/>`),
+    inbox: svg(`<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>`),
+    grid: svg(`<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>`),
+    flask: svg(`<path d="M9 3h6"/><path d="M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/>`),
+    chevDown: svg(`<path d="m6 9 6 6 6-6"/>`),
+    up: svg(`<path d="m18 15-6-6-6 6"/>`),
+    down: svg(`<path d="m6 9 6 6 6-6"/>`),
+    check2: svg(`<path d="M20 6 9 17l-5-5"/>`),
+    x2: svg(`<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`),
+    userPlus: svg(`<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/>`),
+    flag: svg(`<path d="M4 22V4"/><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1"/>`),
+    play2: svg(`<path d="m6 3 14 9-14 9V3z"/>`),
     zone: svg(`<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="10" height="10" rx="1"/>`),
   };
   const ICON = {
@@ -113,41 +126,141 @@
   // them; staff see the customer dashboard unless they switch them on in Settings (this browser only).
   const teamToolsOn = () => { try { return localStorage.getItem("oversyte-team-tools") === "1"; } catch (_) { return false; } };
   const team = () => !!state.me.lab && teamToolsOn();
-  const liveChip = () => {
-    if (!hasCams()) return `<span data-live-chip hidden></span>`;
-    const { online = 0, total = 0 } = state.cams || {};
-    const ok = total > 0 && online === total;
-    const txt = !state.cams ? "Connecting…" : total === 0 ? "No cameras" : ok
-      ? `${DEMO ? "Demo" : "Live"} · ${total} camera${total === 1 ? "" : "s"}` : `${online} of ${total} cameras online`;
-    return `<span class="live-chip ${state.cams && !ok ? "off" : ""}" data-live-chip><span class="pulse"></span>${txt}</span>`;
+  // ---------- time and text formatting (security staff need exact times) ----------
+  // TODO: backend: a per-store timezone; until then, the browser's.
+  const tzLabel = () => new Intl.DateTimeFormat("en-US", { timeZoneName: "short" }).formatToParts(new Date())
+    .find((p) => p.type === "timeZoneName")?.value || "";
+  const hms = (ts) => new Date(ts * 1000).toLocaleTimeString("en-GB", { hour12: false });
+  const isToday = (ts) => new Date(ts * 1000).toDateString() === new Date().toDateString();
+  const dayShort = (ts) => new Date(ts * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const stamp = (ts) => (isToday(ts) ? hms(ts) : `${dayShort(ts)} ${hms(ts)}`);
+  const fullStamp = (ts) => `${new Date(ts * 1000).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" })} ${hms(ts)} ${tzLabel()}`;
+  const dur = (s) => (s == null ? "—" : s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.round(s / 60)}m` : `${(s / 3600).toFixed(1)}h`);
+  // proper capitalization for names typed in lower case ("jane smith" -> "Jane Smith")
+  const nice = (s) => { s = String(s || "").trim(); return s && s === s.toLowerCase() ? s.replace(/(^|\s)\S/g, (c) => c.toUpperCase()) : s; };
+
+  const QSTATUS = { new: "Open", escalated: "Escalated", theft: "Confirmed", false_alarm: "Dismissed", dismissed: "Dismissed" };
+  const BEHAVIOR = { pocket: "Concealment · pocket", bag: "Concealment · bag", waistband: "Concealment · clothing",
+    waistband_or_clothing: "Concealment · clothing", walked_out_with_item: "Walk-out with item", cash: "Cash theft", other: "Suspicious handling" };
+  const behavior = (ev) => ev.is_test ? "Test alert" : BEHAVIOR[ev.region] || "Suspicious handling";
+  const qpill = (ev) => ev.is_test ? `<span class="pill test">Test</span>`
+    : `<span class="pill ${esc(ev.status)}">${QSTATUS[ev.status] || esc(ev.status)}</span>`;
+  const confTag = (c) => `<span class="conf ${c}" title="Model confidence: ${c}"><i></i><i></i><i></i>${c === "high" ? "High" : c === "medium" ? "Med" : "Low"}</span>`;
+
+  // ---------- theme (light / dark / system) and collapsible sidebar ----------
+  const pref = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (_) {} return null; };
+  const applyTheme = () => { const t = pref("oversyte-theme"); if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; };
+  applyTheme();
+
+  // ---------- shell ----------
+  const statusPillHTML = () => {
+    const c = state.cams;
+    if (!c) return `<span class="syspill" data-syspill><i class="sd"></i>Connecting…</span>`;
+    if (!c.total) return `<span class="syspill" data-syspill><i class="sd"></i>No cameras</span>`;
+    const tone = c.online === c.total ? "ok" : c.online ? "warn" : "bad";
+    const rows = (c.list || []).map((x) => `<li><i class="sd ${x.connected ? "ok" : "bad"}"></i><span>${esc(x.name)}</span><small>${x.connected ? "Online" : "Offline"}</small></li>`).join("");
+    return `<span class="syspill ${tone}" data-syspill tabindex="0"><i class="sd ${tone}"></i><b class="mono">${c.online}/${c.total}</b> cameras online
+      <span class="pop"><b>Cameras</b><ul>${rows}</ul></span></span>`;
   };
-  const sideStatus = () => DEMO ? "Recorded demo" : !hasCams() ? "Setting up"
-    : !state.cams ? "Protected by Oversyte" : state.cams.online === state.cams.total ? "Protected" : `${state.cams.total - state.cams.online} camera${state.cams.total - state.cams.online === 1 ? "" : "s"} offline`;
+  const sideStatus = () => DEMO ? "Recorded demo" : !hasCams() ? "Setup in progress"
+    : !state.cams ? "Connecting…" : state.cams.online === state.cams.total ? `${state.cams.total} camera${state.cams.total === 1 ? "" : "s"} online`
+    : `${state.cams.total - state.cams.online} offline`;
+  const liveChip = statusPillHTML;  // older pages still call this
   const pageHead = (eyebrow, title, sub, right = "") => `
     <div class="page-head"><div>
       ${eyebrow ? `<div class="eyebrow">${eyebrow}</div>` : ""}<h1>${title}</h1>${sub ? `<p class="sub">${sub}</p>` : ""}
     </div>${right}</div>`;
+  const PAGE_TITLE = { alerts: "Overview", incidents: "Incidents", live: "Live view", cameras: "Cameras",
+    reports: "Reports", settings: "Settings", lab: "Accuracy lab" };
+  const initials = (name) => nice(name || "?").split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 
   function shell(tab, html) {
-    const badge = state.unreviewed ? `<span class="dot">${state.unreviewed > 99 ? "99+" : state.unreviewed}</span>` : "";
+    const open = state.openCount || 0;
+    const badge = open ? `<span class="dot">${open > 99 ? "99+" : open}</span>` : "";
     const link = (t, href, icon, label, extra = "") =>
-      `<a href="${href}" class="${tab === t ? "active" : ""}">${icon}<span>${label}</span>${extra}</a>`;
+      `<a href="${href}" data-nav="${t}" class="${tab === t ? "active" : ""}" title="${label}">${icon}<span>${label}</span>${extra}</a>`;
+    const user = state.me.user || {};
+    const store = esc(nice(state.me.store_name));
+    document.body.classList.toggle("side-collapsed", pref("oversyte-side") === "collapsed");
     app.innerHTML = `
       <aside class="sidebar">
-        ${brandHTML()}
+        <div class="side-top">${brandHTML()}<button class="iconbtn" id="sidetoggle" type="button" title="Collapse sidebar" aria-label="Collapse sidebar">${I.panel}</button></div>
+        <div class="store-switch"><span class="avatar sq">${esc(initials(state.me.store_name))}</span>
+          <div class="grow"><b>${store}</b><small><i class="sd ${state.cams && state.cams.total && state.cams.online < state.cams.total ? "warn" : "ok"}"></i><span id="side-status">${sideStatus()}</span></small></div></div>
         <nav class="nav">
-          ${link("alerts", "#/", ICON.bell, "Overview", badge)}
-          ${hasCams() ? link("cameras", "#/cameras", ICON.cam, "Cameras") : ""}
-          ${team() ? link("lab", "#/lab", I.chart, "Accuracy") : ""}
+          ${link("alerts", "#/", I.home, "Overview")}
+          ${link("incidents", "#/incidents", I.inbox, "Incidents", badge)}
+          ${link("live", "#/live", I.grid, "Live view")}
+          ${link("cameras", "#/cameras", ICON.cam, "Cameras")}
+          ${link("reports", "#/reports", I.chart, "Reports")}
           ${link("settings", "#/settings", ICON.gear, "Settings")}
+          ${team() ? `<div class="nav-label">Internal</div>${link("lab", "#/lab", I.flask, "Accuracy lab")}` : ""}
         </nav>
-        <div class="side-foot"><div class="store-card"><span class="pulse"></span>
-          <div class="grow"><b>${esc(state.me.store_name)}</b><small id="side-status">${sideStatus()}</small></div></div></div>
+        ${user.name ? `<a class="side-user" href="#/settings" title="${esc(nice(user.name))}"><span class="avatar">${esc(initials(user.name))}</span>
+          <span class="grow"><b>${esc(nice(user.name))}</b><small>${esc(user.email || (isOwner() ? "Owner" : "Staff"))}</small></span></a>` : ""}
       </aside>
-      <header class="topbar">${brandHTML(false)}${liveChip()}</header>
-      <main id="view">${html}</main>`;
-    return $("#view");
+      <header class="topbar">${brandHTML(false)}${statusPillHTML()}</header>
+      <main id="view">
+        <div class="appbar">
+          <div class="menu-wrap">
+            <button class="storebtn" type="button" data-menu>${store}${I.chevDown}</button>
+            <div class="menu" hidden><div class="menu-label">Store</div>
+              <div class="menu-item on">${I.check2}${store}</div>
+              <a class="menu-item" href="#/settings">Store settings</a></div>
+          </div>
+          <span class="crumb-sep">/</span><b class="crumb">${PAGE_TITLE[tab] || ""}</b>
+          <span class="grow"></span>
+          ${statusPillHTML()}
+          <span class="clock mono" id="clock" title="Store local time">${hms(Date.now() / 1000)} ${tzLabel()}</span>
+          <div class="menu-wrap">
+            <button class="iconbtn" type="button" data-menu data-bell aria-label="Notifications">${ICON.bell}${open ? `<span class="bell-dot"></span>` : ""}</button>
+            <div class="menu wide" hidden id="bellmenu"><div class="menu-label">Open incidents</div><div class="menu-body"><div class="skel-line"></div></div></div>
+          </div>
+          <div class="menu-wrap">
+            <button class="userbtn" type="button" data-menu aria-label="Account"><span class="avatar">${esc(initials(user.name || "U"))}</span></button>
+            <div class="menu" hidden>
+              <div class="menu-head"><b>${esc(nice(user.name || "Signed in"))}</b><small>${esc(user.email || "")}</small></div>
+              <a class="menu-item" href="#/settings">Settings</a>
+              <div class="menu-label">Theme</div>
+              <div class="seg mini" id="themeseg">${[["", "System"], ["light", "Light"], ["dark", "Dark"]].map(([v, l]) =>
+                `<button type="button" data-theme-set="${v}" class="${(pref("oversyte-theme") || "") === v ? "active" : ""}">${l}</button>`).join("")}</div>
+              <button class="menu-item danger" type="button" data-logout>Sign out</button>
+            </div>
+          </div>
+        </div>
+        <div id="page">${html}</div>
+      </main>`;
+    $("#sidetoggle").onclick = () => {
+      const c = !document.body.classList.contains("side-collapsed");
+      document.body.classList.toggle("side-collapsed", c);
+      pref("oversyte-side", c ? "collapsed" : null);
+    };
+    return $("#page");
   }
+
+  // menus: one open at a time, closed by clicking elsewhere or Esc
+  document.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-menu]");
+    const inMenu = e.target.closest(".menu");
+    $$(".menu").forEach((m) => { if (!btn || m !== btn.nextElementSibling) { if (!inMenu || m !== inMenu) m.hidden = true; } });
+    if (btn) {
+      const m = btn.nextElementSibling;
+      m.hidden = !m.hidden;
+      if (!m.hidden && btn.hasAttribute("data-bell")) {
+        try {
+          const evs = await api("/api/events?view=open&limit=6");
+          $(".menu-body", m).innerHTML = evs.length ? evs.map((ev) => `<a class="menu-item ev" href="#/incidents?open=${ev.id}">
+            <span class="mono">${esc(ev.event_no)}</span><span class="grow">${esc(ev.camera_name)}<small>${esc(behavior(ev))}</small></span><span class="mono t">${stamp(ev.ts)}</span></a>`).join("")
+            + `<a class="menu-foot" href="#/incidents">View all incidents →</a>` : `<div class="menu-empty">No open incidents</div>`;
+        } catch (_) {}
+      }
+    }
+    const t = e.target.closest("[data-theme-set]");
+    if (t) { pref("oversyte-theme", t.dataset.themeSet || null); applyTheme(); $$("[data-theme-set]").forEach((b) => b.classList.toggle("active", b === t)); }
+    if (e.target.closest("[data-logout]")) { await api("/api/logout", { method: "POST" }); state.me.authed = false; renderLogin(); }
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") $$(".menu").forEach((m) => (m.hidden = true)); });
+  setInterval(() => { const c = $("#clock"); if (c) c.textContent = `${hms(Date.now() / 1000)} ${tzLabel()}`; }, 1000);
 
   // ---------- login ----------
   function renderLogin() {
@@ -173,16 +286,9 @@
   // ----- overview pieces -----
   const shortDay = (iso) => new Date(iso + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-  function metricsHTML(st) {
-    const m = (value, label, hot = false) => `<div class="metric${hot ? " hot" : ""}" ${hot ? `data-f="new" role="button"` : ""}><b>${value}</b><span>${label}</span></div>`;
-    return m(st.unreviewed, st.unreviewed ? `To review ${I.chevron}` : "To review", st.unreviewed > 0)
-      + m(st.today, "Alerts today")
-      + m(st.theft_week, "Thefts this week");
-  }
-
   /** 14-day alert bars: one series, recessive grid, per-bar hover tooltip. */
-  function activityChart(daily) {
-    const W = 420, H = 190, L = 22, R = 4, T = 10, B = 26;
+  function activityChart(daily, W = 420, H = 190) {
+    const L = 22, R = 4, T = 10, B = 26;
     const max = Math.max(...daily.map((d) => d.alerts));
     const top = max <= 4 ? 4 : Math.ceil(max / 4) * 4;
     const slot = (W - L - R) / daily.length, bw = Math.min(14, slot * 0.55);
@@ -217,142 +323,591 @@
     return s;
   }
 
-  /** One slim line that says whether the store is protected, or what to do next. */
-  function statusStrip(o) {
+  /** Store status: one quiet line when running; a short checklist while setting up. */
+  function heroHTML(o) {
     const c = o.cameras, plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-    if (c.total && c.no_shelves) {
-      return `<div class="strip warn"><span class="sdot warn"></span><b>${plural(c.no_shelves, "camera")} not protected yet</b>
-        <span class="muted">Mark where the shelves are so Oversyte knows what to watch</span>
-        <span class="grow"></span><a class="strip-link" href="#/cameras">Mark shelves ${I.chevron}</a></div>`;
+    if (!c.total || c.no_shelves) {
+      const steps = [
+        { ok: c.total > 0, title: "Connect a camera", text: "Use the cameras or recorder the store already has.", href: "#/add-camera", btn: "Connect camera" },
+        { ok: c.total > 0 && !c.no_shelves, title: "Mark the shelves", text: "Outline the shelves each camera can see.", href: "#/cameras", btn: "Mark shelves" },
+        { ok: false, title: "Oversyte starts watching", text: "Every shelf visit is reviewed, around the clock.", href: null },
+      ];
+      const next = steps.findIndex((x) => !x.ok);
+      return `<section class="setup">
+        <div class="setup-head"><div><h2>Set up ${esc(state.me.store_name)}</h2><p>${steps.filter((x) => x.ok).length} of 2 steps complete</p></div></div>
+        ${steps.map((x, i) => `<div class="setup-row ${x.ok ? "done" : i === next ? "next" : ""}">
+          <span class="num">${x.ok ? I.check : i + 1}</span>
+          <div class="grow"><b>${x.title}</b><small>${x.text}</small></div>
+          ${i === next && x.href ? `<a class="btn small primary" href="${x.href}">${x.btn}</a>` : ""}</div>`).join("")}
+      </section>`;
     }
-    if (c.total && c.online === c.total) {
-      return `<div class="strip"><span class="sdot ok"></span><b>Protected</b>
-        <span class="muted">Watching ${plural(c.total, "camera")}</span>
-        <span class="grow"></span><a class="strip-link" href="#/cameras">View cameras ${I.chevron}</a></div>`;
+    const offline = c.total - c.online;
+    const meta = `${plural(c.total, "camera")} · ${plural(o.zones, "shelf zone")} · AI review ${o.ai_review ? "on" : "off"}`;
+    if (offline) {
+      return `<section class="status warn"><span class="sdot"></span><b>${plural(offline, "camera")} offline</b>
+        <span class="muted">Those areas aren't being watched. Check the camera's power and internet.</span>
+        <span class="grow"></span><a class="textlink" href="#/cameras">Check cameras →</a></section>`;
     }
-    if (c.total) {
-      return `<div class="strip warn"><span class="sdot warn"></span><b>${plural(c.total - c.online, "camera")} offline</b>
-        <span class="muted">Oversyte can't watch those areas until they reconnect</span>
-        <span class="grow"></span><a class="strip-link" href="#/cameras">Check cameras ${I.chevron}</a></div>`;
-    }
-    const steps = setupSteps(o), done = steps.filter((s) => s.ok).length;
-    const next = steps.find((s) => !s.ok && s.act);
-    const btn = !next ? "" : next.act === "test"
-      ? `<button class="btn small primary" type="button" data-test>${next.btn}</button>`
-      : `<a class="btn small primary" href="${next.act}">${next.btn}</a>`;
-    return `<div class="strip setup">
-      <div class="strip-row"><span class="sdot"></span><b>Finish setup</b><span class="muted">${done} of ${steps.length} done</span><span class="grow"></span>${btn}</div>
-      <div class="strip-bar"><i style="width:${(done / steps.length) * 100}%"></i></div>
-      <div class="strip-steps">${steps.map((s) => `<span class="${s.ok ? "done" : ""}">${s.ok ? I.check : "<i></i>"}${s.title}</span>`).join("")}</div>
-    </div>`;
+    return `<section class="status ok"><span class="sdot"></span><b>Protected</b><span class="muted">${meta}</span>
+      <span class="grow"></span><a class="textlink" href="#/cameras">View cameras →</a></section>`;
   }
 
-  function alertRow(ev) {
-    const img = ev.thumb_url ? `style="background-image:url('${esc(ev.thumb_url)}')"` : "";
-    return `<a class="arow" href="#/event/${ev.id}">
-      <span class="athumb ${ev.thumb_url ? "" : "noimg"}" ${img}>${ev.thumb_url ? "" : ICON.cam}</span>
-      <span class="grow"><span class="arow-top"><b>${esc(ev.camera_name)}</b>${statusPill(ev)}</span>
-        <span class="arow-reason">${esc(ev.reason)}</span></span>
-      <span class="arow-meta"><span>${ago(ev.ts)}</span></span>
-    </a>`;
+  // ==================== operations console ====================
+
+  // ---------- KpiStrip ----------
+  function deltaTag(cur, prev, fmt = (x) => x) {
+    if (cur == null) return "";
+    if (prev == null) return `<span class="kd">no prior data</span>`;
+    if (!prev) return cur ? `<span class="kd up">new</span>` : `<span class="kd">no change</span>`;
+    const pct = Math.round(((cur - prev) / prev) * 100);
+    if (!pct) return `<span class="kd">no change</span>`;
+    return `<span class="kd ${pct > 0 ? "up" : "down"}" title="Previous period: ${fmt(prev)}">${pct > 0 ? "▲" : "▼"} ${Math.abs(pct)}%</span>`;
   }
 
-  async function alertsView() {
-    const now = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
-    const view = shell("alerts", `
-      <div class="ov-head">
-        <div><p class="ov-date">${greeting()} · ${now}</p><h1>${esc(state.me.store_name)}</h1></div>
+  function sparkline(values) {
+    const W = 64, H = 20, max = Math.max(1, ...values);
+    const pts = values.map((v, i) => `${((i / Math.max(1, values.length - 1)) * W).toFixed(1)},${(H - 2 - (v / max) * (H - 4)).toFixed(1)}`).join(" ");
+    return `<svg class="spark" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true"><polyline points="${pts}"/></svg>`;
+  }
+
+  function kpiStripHTML(o) {
+    const k = o?.kpis;
+    const cell = (label, value, extra = "", cls = "") =>
+      `<div class="kc ${cls}"><span class="kl">${label}</span><span class="kv"><b class="mono">${value}</b>${extra}</span></div>`;
+    if (!k) return ["Open incidents", "Last 24h", "Last 7 days", "Confirmed thefts · 30d", "Avg. time to review"]
+      .map((l) => cell(l, `<span class="skel-num"></span>`)).join("");
+    const week = (o.daily || []).slice(-7).map((d) => d.alerts);
+    return cell("Open incidents", k.open, k.open ? `<a class="kd link" href="#/incidents">Review →</a>` : `<span class="kd">queue clear</span>`, k.open ? "alert" : "")
+      + cell("Last 24h", k.last_24h, deltaTag(k.last_24h, k.prev_24h))
+      + cell("Last 7 days", k.last_7d, `${sparkline(week)}${deltaTag(k.last_7d, k.prev_7d)}`)
+      + cell("Confirmed thefts · 30d", k.theft_30d, deltaTag(k.theft_30d, k.prev_theft_30d))
+      + cell("Avg. time to review", dur(k.avg_review_s), deltaTag(k.avg_review_s, k.prev_avg_review_s, dur));
+  }
+
+  // ---------- CameraTile ----------
+  function cameraTilesHTML(cams, { live = false } = {}) {
+    if (!cams.length) {
+      return `<div class="empty-sm">${ICON.cam}<b>No cameras connected</b><span>Connect the store's cameras to start monitoring.</span>
+        <a class="btn small primary" href="#/add-camera">${I.plus}Add camera</a></div>`;
+    }
+    return cams.map((c) => {
+      const fresh = c.connected && c.frame_age != null && c.frame_age < 5;
+      const tone = !c.connected ? "bad" : !c.shelves ? "warn" : "ok";
+      const label = !c.connected ? "Offline" : !c.shelves ? "No shelf zones" : "Monitoring";
+      const src = live ? liveURL(c.id) : `/api/cameras/${encodeURIComponent(c.id)}/snapshot.jpg?t=${Date.now()}`;
+      return `<a class="ctile" href="#/camera/${encodeURIComponent(c.id)}" title="${esc(c.name)} · ${label}">
+        ${c.connected ? `<img ${live ? "data-live" : `data-snap="${esc(c.id)}"`} src="${src}" alt="">` : `<i class="ctile-off">${ICON.cam}<span>No signal</span></i>`}
+        <span class="ctile-top">${fresh ? `<span class="livetag">LIVE</span>` : c.last_frame ? `<span class="tstag mono">${hms(c.last_frame)}</span>` : ""}
+          ${c.open ? `<span class="cnt mono" title="${c.open} open incident${c.open === 1 ? "" : "s"}">${c.open}</span>` : ""}</span>
+        <span class="ctile-bot"><i class="sd ${tone}"></i><b>${esc(c.name)}</b><small>${label}</small></span></a>`;
+    }).join("");
+  }
+
+  // ---------- ActivityHeatmap: day x hour of day, last 7 days ----------
+  function heatmapHTML(times) {
+    const days = [...Array(7)].map((_, i) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - 6 + i); return d; });
+    const grid = days.map(() => Array(24).fill(0));
+    for (const ts of times) {
+      const t = new Date(ts * 1000), di = days.findIndex((d) => t >= d && t < new Date(d.getTime() + 86400000));
+      if (di >= 0) grid[di][t.getHours()] += 1;
+    }
+    const total = times.length, max = Math.max(1, ...grid.flat());
+    const lvl = (n) => (!n ? 0 : n / max > 0.75 ? 4 : n / max > 0.5 ? 3 : n / max > 0.25 ? 2 : 1);
+    const dname = (d, i) => (i === 6 ? "Today" : d.toLocaleDateString("en-US", { weekday: "short" }));
+    return `<div class="heat ${total ? "" : "is-empty"}">
+      ${grid.map((row, i) => `<span class="hd">${dname(days[i], i)}</span>${row.map((n, h) =>
+        `<i class="h${lvl(n)}" title="${dname(days[i], i)} ${String(h).padStart(2, "0")}:00–${String((h + 1) % 24).padStart(2, "0")}:00 · ${n} incident${n === 1 ? "" : "s"}"></i>`).join("")}`).join("")}
+      <span></span>${[0, 6, 12, 18].map((h) => `<span class="hh" style="grid-column:${h + 2} / span 6">${String(h).padStart(2, "0")}:00</span>`).join("")}
+      ${total ? "" : `<div class="heat-empty">No incidents in this period</div>`}</div>
+      <div class="heat-legend"><span>Fewer</span><i class="h1"></i><i class="h2"></i><i class="h3"></i><i class="h4"></i><span>More</span><span class="grow"></span><span class="mono">${total} in 7 days</span></div>`;
+  }
+
+  // ---------- SystemHealthList ----------
+  function healthHTML(rows, aiOn) {
+    if (!rows.length) return `<div class="empty-sm"><span>No cameras to report on yet.</span></div>`;
+    return `<table class="htable"><thead><tr><th>Camera</th><th class="r">Uptime</th><th class="r">Last frame</th><th class="r">FPS</th><th class="r">AI</th></tr></thead><tbody>
+      ${rows.map((c) => `<tr><td><i class="sd ${c.connected ? (c.shelves ? "ok" : "warn") : "bad"}"></i>${esc(c.name)}
+          <small>${c.connected ? (c.shelves ? "Online" : "No shelf zones") : "Offline"}</small></td>
+        <td class="r mono">${c.uptime != null ? `${c.uptime.toFixed(1)}%` : "—"}</td>
+        <td class="r mono">${c.connected && c.frame_age != null ? (c.frame_age < 5 ? "live" : `${Math.round(c.frame_age)}s ago`) : c.last_frame ? hms(c.last_frame) : "—"}</td>
+        <td class="r mono">${c.connected ? (c.fps || 0).toFixed(1) : "—"}</td>
+        <td class="r"><span class="onoff ${aiOn && c.shelves ? "on" : ""}">${aiOn && c.shelves ? "On" : "Off"}</span></td></tr>`).join("")}
+      </tbody></table>`;  // TODO: backend: stream bitrate
+  }
+
+  // ---------- IncidentQueue ----------
+  const RANGES = { "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, all: 0 };
+
+  function incidentQueue(root, opts = {}) {
+    const q = { view: opts.view || "open", camera: "", behavior: "", confidence: "", range: opts.range || "7d",
+      selected: new Set(), rows: [], counts: null, seen: null, expanded: new Set(), more: false, error: null, loading: true };
+    const limit = opts.limit || 25;
+    let cams = [], alive = true;
+
+    root.innerHTML = `
+      <div class="qbar" id="qbar"></div>
+      <div class="qtable" role="table" aria-label="Incidents">
+        <div class="qhead" role="row"><span><input type="checkbox" id="qall" aria-label="Select all"></span><span>Clip</span><span>Event</span><span>Camera</span>
+          <span>Behavior</span><span><span class="lg">Confidence</span><span class="sm" title="Confidence">Conf.</span></span><span>Time</span><span>Status</span></div>
+        <div id="qrows"></div>
       </div>
+      <button class="more" id="qmore" hidden>Load more</button>`;
 
-      <div id="strip"></div>
-      <div class="metrics three" id="metrics">${metricsHTML({ today: "–", unreviewed: 0, theft_week: "–" })}</div>
-      <div class="ov2">
-        <section class="panel">
-          <div class="panel-head"><h2>Recent alerts</h2>
-            <div class="tabs" id="chips">${[["", "All"], ["new", "To review"], ["theft", "Thefts"], ["false_alarm", "Not theft"]]
-              .map(([v, l]) => `<button class="chip ${state.filter === v ? "active" : ""}" data-f="${v}">${l}</button>`).join("")}</div>
-          </div>
-          <div class="alist" id="events"><div class="spinner"></div></div>
-          <button class="more" id="more" hidden>Show older</button>
-        </section>
-        <section class="panel">
-          <div class="panel-head"><h2>Activity</h2><span class="muted small"><b id="total14">–</b> alerts · 14 days</span></div>
-          <div class="chart-wrap" id="chart"><div class="spinner"></div></div>
-        </section>
-      </div>`);
-
-    let oldest = null;
-    const list = $("#events", view);
-    let daily = [];
-
-    const tip = document.createElement("div");
-    tip.className = "chart-tip";
-    tip.hidden = true;
-    $("#chart", view).appendChild(tip);
-    $("#chart", view).addEventListener("mousemove", (e) => {
-      const hit = e.target.closest(".hit");
-      $$(".bar.on", view).forEach((b) => b.classList.remove("on"));
-      if (!hit) { tip.hidden = true; return; }
-      const d = daily[+hit.dataset.i];
-      $$(".bar", view)[daily.slice(0, +hit.dataset.i).filter((x) => x.alerts > 0).length]?.classList.toggle("on", d.alerts > 0);
-      tip.innerHTML = `<b>${d.date === daily.at(-1).date ? "Today" : shortDay(d.date)}</b>
-        <div><span>Alerts</span><b>${d.alerts}</b></div><div><span>Theft</span><b>${d.theft}</b></div>
-        <div><span>False alarm</span><b>${d.false_alarm}</b></div><div><span>To review</span><b>${d.open}</b></div>`;
-      const box = $("#chart", view).getBoundingClientRect(), hb = hit.getBoundingClientRect();
-      tip.hidden = false;
-      tip.style.left = `${Math.min(Math.max(hb.left - box.left + hb.width / 2 - tip.offsetWidth / 2, 0), box.width - tip.offsetWidth)}px`;
-      tip.style.top = `${Math.max(hb.top - box.top - 8, 0)}px`;
-    });
-    $("#chart", view).addEventListener("mouseleave", () => { tip.hidden = true; $$(".bar.on", view).forEach((b) => b.classList.remove("on")); });
-
-    const loadOverview = async () => {
-      const o = await api("/api/overview");
-      daily = o.daily;
-      $("#metrics", view).innerHTML = metricsHTML(o.stats);
-      $("#strip", view).innerHTML = statusStrip(o);
-      const total = daily.reduce((n, d) => n + d.alerts, 0);
-      $("#total14", view).textContent = total;
-      $$("#chart > :not(.chart-tip)", view).forEach((n) => n.remove());
-      $("#chart", view).insertAdjacentHTML("afterbegin", activityChart(daily)
-        + (total ? "" : `<div class="chart-empty">No alerts in the last 14 days</div>`));
-      $("#chart", view).classList.toggle("is-empty", !total);
+    const params = (extra = {}) => {
+      const p = new URLSearchParams();
+      if (q.camera) p.set("camera", q.camera);
+      if (q.behavior) p.set("behavior", q.behavior);
+      if (q.confidence) p.set("confidence", q.confidence);
+      if (RANGES[q.range]) p.set("since", Date.now() / 1000 - RANGES[q.range]);
+      for (const [k, v] of Object.entries(extra)) p.set(k, v);
+      return p;
     };
+    const sel = (id, label, cur, options) => `<label class="fsel"><span class="sr">${label}</span><select data-f="${id}" aria-label="${label}">
+      ${options.map(([v, l]) => `<option value="${v}" ${v === cur ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
 
-    const load = async (append = false) => {
-      const q = new URLSearchParams({ limit: 20 });
-      if (state.filter.startsWith("level:")) q.set("level", state.filter.slice(6));
-      else if (state.filter) q.set("status", state.filter);
-      if (append && oldest) q.set("before", oldest);
-      const events = await api("/api/events?" + q);
-      if (!append) loadOverview().catch(() => {});
-      if (!append && !events.length) {
-        list.innerHTML = `<div class="alist-empty">${ICON.shield}<b>${state.filter ? "Nothing here" : "No alerts yet"}</b>
-          <span>${state.filter ? "No alerts match this filter." : "When Oversyte sees a possible theft, the clip shows up here."}</span></div>`;
-      } else {
-        const html = events.map(alertRow).join("");
-        if (append) list.insertAdjacentHTML("beforeend", html); else list.innerHTML = html;
+    function renderBar() {
+      const c = q.counts || {};
+      const n = q.selected.size;
+      $("#qbar", root).innerHTML = n ? `<div class="bulk"><b class="mono">${n}</b> selected
+          <button class="btn small" data-bulk="theft">${I.check2}Confirm theft</button>
+          <button class="btn small" data-bulk="false_alarm">${I.x2}Dismiss</button>
+          <div class="menu-wrap"><button class="btn small" data-menu>${I.userPlus}Assign${I.chevDown}</button><div class="menu" hidden id="assignmenu"><div class="menu-empty">Loading…</div></div></div>
+          <button class="btn small" data-export>${I.download}Export clips</button>
+          <span class="grow"></span><button class="linkbtn small" data-clear>Clear selection</button></div>`
+        : `<div class="seg tabs" role="tablist">${[["open", "Open"], ["confirmed", "Confirmed"], ["dismissed", "Dismissed"], ["all", "All"]].map(([v, l]) =>
+            `<button role="tab" aria-selected="${q.view === v}" class="${q.view === v ? "active" : ""}" data-view="${v}">${l}<span class="mono n">${c[v] ?? "–"}</span></button>`).join("")}</div>
+          <span class="grow"></span>
+          ${sel("camera", "Camera", q.camera, [["", "All cameras"], ...cams.map((x) => [x.id, x.name])])}
+          ${sel("behavior", "Behavior", q.behavior, [["", "All behaviors"], ["pocket", "Concealment · pocket"], ["bag", "Concealment · bag"],
+            ["waistband_or_clothing", "Concealment · clothing"], ["walked_out_with_item", "Walk-out"], ["cash", "Cash theft"]])}
+          ${sel("confidence", "Confidence", q.confidence, [["", "Any confidence"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]])}
+          ${sel("range", "Time range", q.range, [["24h", "Last 24 hours"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["all", "All time"]])}`;
+    }
+
+    // near-duplicates: same camera, each within 5 minutes of the previous one
+    function groups(rows) {
+      const out = [];
+      for (const ev of rows) {
+        const g = out[out.length - 1];
+        if (g && !ev.is_test && g[0].camera_id === ev.camera_id && g[g.length - 1].ts - ev.ts <= 300 && !g[0].is_test) g.push(ev);
+        else out.push([ev]);
       }
-      if (events.length) oldest = events[events.length - 1].ts;
-      $("#more", view).hidden = events.length < 20;
-    };
+      return out;
+    }
 
-    const setFilter = (f) => {
-      state.filter = f;
-      $$(".chip", view).forEach((c) => c.classList.toggle("active", c.dataset.f === f));
-      oldest = null;
-      load().catch(handleErr);
-    };
-    $("#chips", view).onclick = (e) => { const b = e.target.closest(".chip"); if (b) setFilter(b.dataset.f); };
-    view.addEventListener("click", (e) => {
-      const t = e.target.closest("[data-test]");
-      if (t) { sendTest(null, t).then(() => setTimeout(() => load().catch(() => {}), 500)); return; }
-      const m = e.target.closest(".metric[data-f]");
-      if (m) setFilter(m.dataset.f);
+    const thumb = (ev) => `<span class="qthumb" ${ev.thumb_url ? `style="background-image:url('${esc(ev.thumb_url)}')"` : ""} ${ev.clip_url ? `data-clip="${esc(ev.clip_url)}"` : ""}>
+      ${ev.thumb_url ? "" : ICON.cam}${ev.clip_url ? `<span class="playmark">${I.play2}</span>` : ""}</span>`;
+
+    const rowHTML = (ev, child = false) => `<div class="qrow ${child ? "child" : ""} ${q.seen && !q.seen.has(ev.id) ? "fresh" : ""} ${q.selected.has(ev.id) ? "sel" : ""}" role="row" tabindex="0" data-id="${ev.id}">
+      <span class="c-chk"><input type="checkbox" data-pick="${ev.id}" ${q.selected.has(ev.id) ? "checked" : ""} aria-label="Select ${esc(ev.event_no)}"></span>
+      <span class="c-clip">${thumb(ev)}</span>
+      <span class="c-id mono">${esc(ev.event_no)}</span>
+      <span class="c-cam"><b>${esc(ev.camera_name)}</b><small class="mono">${esc(ev.camera_id)}</small></span>
+      <span class="c-beh">${esc(behavior(ev))}</span>
+      <span class="c-conf">${ev.is_test ? "—" : confTag(ev.confidence)}</span>
+      <span class="c-time mono" title="${esc(ago(ev.ts))} · ${esc(fullStamp(ev.ts))}">${stamp(ev.ts)}</span>
+      <span class="c-st">${qpill(ev)}${ev.assignee ? `<small class="asg" title="Assigned to ${esc(nice(ev.assignee))}">${esc(initials(ev.assignee))}</small>` : ""}</span></div>`;
+
+    function renderRows() {
+      const box = $("#qrows", root);
+      if (q.loading && !q.rows.length) { box.innerHTML = [...Array(6)].map(() => `<div class="qrow skel"><span></span><span><i class="sk sk-thumb"></i></span><span><i class="sk"></i></span><span><i class="sk"></i></span><span><i class="sk"></i></span><span><i class="sk short"></i></span><span><i class="sk short"></i></span><span><i class="sk short"></i></span></div>`).join(""); return; }
+      if (q.error) { box.innerHTML = `<div class="qempty">${I.alert}<b>Couldn't load incidents</b><span>${esc(q.error)}</span><button class="btn small" data-retry>Retry</button></div>`; return; }
+      if (!q.rows.length) {
+        const msg = { open: ["No open incidents", "Nothing needs review right now."], confirmed: ["No confirmed thefts", "Incidents you confirm as theft appear here."],
+          dismissed: ["Nothing dismissed", "Incidents marked as not theft appear here."], all: ["No incidents", "Nothing has been flagged in this period."] }[q.view];
+        box.innerHTML = `<div class="qempty">${ICON.shield}<b>${msg[0]}</b><span>${msg[1]}</span></div>`;
+        return;
+      }
+      box.innerHTML = groups(q.rows).map((g) => {
+        if (g.length === 1) return rowHTML(g[0]);
+        const key = g[0].id, open = q.expanded.has(key), first = g[g.length - 1], last = g[0];
+        const conf = g.some((e) => e.confidence === "high") ? "high" : g.some((e) => e.confidence === "medium") ? "medium" : "low";
+        const allSel = g.every((e) => q.selected.has(e.id));
+        return `<div class="qrow group ${open ? "open" : ""}" role="row" data-group="${key}" tabindex="0">
+            <span class="c-chk"><input type="checkbox" data-pickgroup="${key}" ${allSel ? "checked" : ""} aria-label="Select group"></span>
+            <span class="c-clip">${thumb(last)}</span>
+            <span class="c-id"><span class="gcount mono">${g.length} events</span></span>
+            <span class="c-cam"><b>${esc(last.camera_name)}</b><small class="mono">${esc(last.camera_id)}</small></span>
+            <span class="c-beh">${esc(behavior(last))}${g.some((e) => e.region !== last.region) ? " +" : ""}</span>
+            <span class="c-conf">${confTag(conf)}</span>
+            <span class="c-time mono" title="${esc(fullStamp(first.ts))} – ${esc(fullStamp(last.ts))}">${hms(first.ts).slice(0, 5)}–${hms(last.ts).slice(0, 5)}</span>
+            <span class="c-st">${qpill(last)}<span class="caret">${I.chevDown}</span></span></div>`
+          + (open ? g.map((e) => rowHTML(e, true)).join("") : "");
+      }).join("");
+    }
+
+    async function load(append = false) {
+      try {
+        const before = append && q.rows.length ? { before: q.rows[q.rows.length - 1].ts } : {};
+        const [rows, counts] = await Promise.all([
+          api("/api/events?" + params({ view: q.view, limit, ...before })),
+          append ? Promise.resolve(q.counts) : api("/api/events/counts?" + params()),
+        ]);
+        if (!alive) return;
+        q.error = null;
+        q.rows = append ? q.rows.concat(rows) : rows;
+        q.counts = counts;
+        q.more = rows.length === limit;
+      } catch (e) {
+        if (e instanceof AuthError) return;
+        q.error = e.message;
+      }
+      q.loading = false;
+      renderBar(); renderRows();
+      if (!q.seen) q.seen = new Set();
+      q.rows.forEach((r) => q.seen.add(r.id));
+      $("#qmore", root).hidden = !q.more || !opts.paged;
+      $("#qall", root).checked = q.rows.length > 0 && q.rows.every((r) => q.selected.has(r.id));
+      opts.onLoad?.(q.rows);
+    }
+    const reset = () => { q.rows = []; q.loading = true; q.selected.clear(); q.expanded.clear(); renderBar(); renderRows(); load(); };
+
+    // hover preview: the clip plays in the thumbnail
+    root.addEventListener("mouseover", (e) => {
+      const t = e.target.closest(".qthumb[data-clip]");
+      if (!t || $("video", t)) return;
+      t.insertAdjacentHTML("beforeend", `<video src="${t.dataset.clip}" muted autoplay loop playsinline></video>`);
     });
-    $("#more", view).onclick = () => load(true).catch(handleErr);
-    await load();
-    const t = setInterval(() => load().catch(() => {}), 8000);
-    state.cleanup.push(() => clearInterval(t));
+    root.addEventListener("mouseout", (e) => {
+      const t = e.target.closest(".qthumb[data-clip]");
+      if (t && !t.contains(e.relatedTarget)) $("video", t)?.remove();
+    });
+
+    root.addEventListener("change", (e) => {
+      const f = e.target.dataset.f;
+      if (f) { q[f] = e.target.value; reset(); return; }
+      if (e.target.id === "qall") { q.rows.forEach((r) => (e.target.checked ? q.selected.add(r.id) : q.selected.delete(r.id))); renderBar(); renderRows(); return; }
+      const pick = e.target.dataset.pick, pg = e.target.dataset.pickgroup;
+      if (pick) { e.target.checked ? q.selected.add(pick) : q.selected.delete(pick); renderBar(); renderRows(); }
+      if (pg) { const g = groups(q.rows).find((x) => x[0].id === pg); g.forEach((r) => (e.target.checked ? q.selected.add(r.id) : q.selected.delete(r.id))); renderBar(); renderRows(); }
+    });
+
+    root.addEventListener("click", async (e) => {
+      if (e.target.closest("input, select, label.fsel, .menu")) {
+        const a = e.target.closest("[data-assign]");
+        if (a) {
+          await api("/api/events/bulk", { method: "POST", body: { ids: [...q.selected], assignee: a.dataset.assign } });
+          toast(a.dataset.assign ? `Assigned to ${nice(a.dataset.assign)}` : "Unassigned"); q.selected.clear(); load(); refreshBadge();
+        }
+        return;
+      }
+      const v = e.target.closest("[data-view]");
+      if (v) { q.view = v.dataset.view; reset(); return; }
+      if (e.target.closest("[data-retry]")) { reset(); return; }
+      if (e.target.closest("[data-clear]")) { q.selected.clear(); renderBar(); renderRows(); return; }
+      const b = e.target.closest("[data-bulk]");
+      if (b) {
+        const n = q.selected.size;
+        await api("/api/events/bulk", { method: "POST", body: { ids: [...q.selected], status: b.dataset.bulk } });
+        toast(`${n} incident${n === 1 ? "" : "s"} ${b.dataset.bulk === "theft" ? "confirmed as theft" : "dismissed"}`);
+        q.selected.clear(); load(); refreshBadge(); return;
+      }
+      if (e.target.closest("[data-export]")) { location.href = `/api/export.zip?ids=${[...q.selected].join(",")}`; return; }
+      if (e.target.closest("[data-menu]") && $("#assignmenu", root)) {
+        try {
+          const users = await teamList();
+          $("#assignmenu", root).innerHTML = `<div class="menu-label">Assign to</div>${users.map((u) =>
+            `<button class="menu-item" type="button" data-assign="${esc(u.name)}"><span class="avatar xs">${esc(initials(u.name))}</span>${esc(nice(u.name))}</button>`).join("")}
+            <button class="menu-item" type="button" data-assign="">Unassign</button>`;
+        } catch (_) {}
+        return;
+      }
+      const g = e.target.closest("[data-group]");
+      if (g) { q.expanded.has(g.dataset.group) ? q.expanded.delete(g.dataset.group) : q.expanded.add(g.dataset.group); renderRows(); return; }
+      const r = e.target.closest(".qrow[data-id]");
+      if (r) openIncident(r.dataset.id);
+    });
+    root.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && e.target.matches(".qrow[data-id]")) openIncident(e.target.dataset.id);
+      if (e.key === "Enter" && e.target.matches(".qrow[data-group]")) e.target.click();
+    });
+    $("#qmore", root).onclick = () => load(true);
+
+    // the drawer walks the incidents in the order they're listed (groups expanded)
+    const order = () => groups(q.rows).flat().map((r) => r.id);
+    function openIncident(id) {
+      incidentDrawer(id, { order, onChange: () => { load(); refreshBadge(); } });
+    }
+
+    api("/api/cameras").then((c) => { cams = c; renderBar(); }).catch(() => {});
+    renderBar(); renderRows(); load();
+    if (opts.open) openIncident(opts.open);
+    const t = setInterval(() => { if (!q.selected.size) load(); }, 8000);
+    return { reload: load, stop: () => { alive = false; clearInterval(t); } };
+  }
+
+  let teamCache = null;
+  const teamList = async () => (teamCache ||= await api("/api/users"));
+
+  // ---------- IncidentDrawer ----------
+  let drawerClose = null;
+  async function incidentDrawer(id, nav = {}) {
+    drawerClose?.(true);
+    const wrap = document.createElement("div");
+    wrap.className = "drawer-wrap";
+    wrap.innerHTML = `<div class="drawer-scrim" data-close></div><aside class="drawer" role="dialog" aria-modal="true" aria-label="Incident">
+      <div class="dr-body"><div class="dr-skel"><i class="sk" style="width:40%"></i><i class="sk sk-video"></i><i class="sk"></i><i class="sk" style="width:70%"></i></div></div></aside>`;
+    document.body.appendChild(wrap);
+    requestAnimationFrame(() => wrap.classList.add("in"));
+    const prevFocus = document.activeElement;
+    let ev;
+
+    const close = (instant) => {
+      document.removeEventListener("keydown", onKey);
+      drawerClose = null;
+      if (instant) wrap.remove(); else { wrap.classList.remove("in"); setTimeout(() => wrap.remove(), 180); }
+      prevFocus?.focus?.();
+    };
+    drawerClose = close;
+    state.cleanup.push(() => close(true));
+
+    const move = (step) => {
+      const ids = nav.order?.() || [];
+      const i = ids.indexOf(ev?.id);
+      const next = ids[i + step];
+      if (next) incidentDrawer(next, nav);
+      return !!next;
+    };
+    const act = async (status) => {
+      await api(`/api/events/${ev.id}`, { method: "PATCH", body: { status } });
+      toast(`${ev.event_no}: ${status === "theft" ? "confirmed as theft" : status === "false_alarm" ? "dismissed" : "escalated"}`);
+      nav.onChange?.();
+      if (!move(1)) render(await api(`/api/events/${ev.id}`));
+    };
+    function onKey(e) {
+      if (e.target.matches("input, textarea, select")) { if (e.key === "Escape") e.target.blur(); return; }
+      const k = e.key.toLowerCase();
+      if (k === "escape") close();
+      else if (k === "j") move(1);
+      else if (k === "k") move(-1);
+      else if (k === "c" && ev && !ev.is_test) act("theft");
+      else if (k === "d" && ev && !ev.is_test) act("false_alarm");
+      else if (k === "e" && ev && !ev.is_test) act("escalated");
+      else return;
+      e.preventDefault();
+    }
+    document.addEventListener("keydown", onKey);
+    wrap.addEventListener("click", (e) => { if (e.target.closest("[data-close]")) close(); });
+
+    function render(data) {
+      ev = data;
+      const verb = { theft: "Confirmed as theft", false_alarm: "Dismissed", dismissed: "Dismissed", escalated: "Escalated", new: "Reopened" }[ev.status];
+      const audit = ev.reviewed_at && ev.status !== "new" ? `${verb} by ${esc(nice(ev.reviewed_by || "Store owner"))} · <span class="mono">${hms(ev.reviewed_at)}</span>${isToday(ev.reviewed_at) ? "" : ` · ${dayShort(ev.reviewed_at)}`}`
+        : "Not reviewed yet";
+      const ids = nav.order?.() || [], pos = ids.indexOf(ev.id);
+      $(".drawer", wrap).innerHTML = `
+        <header class="dr-head">
+          <div class="grow"><div class="dr-id"><span class="mono">${esc(ev.event_no)}</span>${qpill(ev)}</div>
+            <h2>${esc(behavior(ev))} · ${esc(ev.camera_name)}</h2></div>
+          ${pos >= 0 ? `<span class="mono dr-pos">${pos + 1} / ${ids.length}</span>
+            <button class="iconbtn" data-prev title="Previous (K)" ${pos <= 0 ? "disabled" : ""}>${I.up}</button>
+            <button class="iconbtn" data-next title="Next (J)" ${pos >= ids.length - 1 ? "disabled" : ""}>${I.down}</button>` : ""}
+          <button class="iconbtn" data-close title="Close (Esc)" aria-label="Close">${I.x2}</button>
+        </header>
+        <div class="dr-body">
+          <div class="dr-player">${ev.clip_url ? `<video id="drv" src="${esc(ev.clip_url)}" controls autoplay muted playsinline ${ev.thumb_url ? `poster="${esc(ev.thumb_url)}"` : ""}></video>`
+            : ev.thumb_url ? `<img src="${esc(ev.thumb_url)}" alt="">` : `<div class="noclip">No video for this incident</div>`}</div>
+          ${ev.clip_url ? `<div class="tl" id="tl" title="Click to seek"><i class="tl-play" id="tlp"></i><i class="tl-mark" id="tlm"></i></div>
+          <div class="tl-legend"><span><i class="tl-key"></i>Detection <span class="mono" id="tld">—</span></span><span class="mono" id="tlt">00:00 / 00:00</span></div>
+          <div class="frames" id="frames">${[...Array(6)].map(() => `<i class="sk sk-frame"></i>`).join("")}</div>` : ""}
+          <dl class="meta">
+            <div><dt>Event ID</dt><dd class="mono">${esc(ev.event_no)}</dd></div>
+            <div><dt>Detected</dt><dd class="mono">${esc(fullStamp(ev.ts))}</dd></div>
+            <div><dt>Camera</dt><dd>${esc(ev.camera_name)} <span class="mono muted">${esc(ev.camera_id)}</span></dd></div>
+            <div><dt>Zone</dt><dd>Shelf zone</dd></div>
+            <div><dt>Behavior</dt><dd>${esc(behavior(ev))}</dd></div>
+            <div><dt>Confidence</dt><dd>${ev.is_test ? "—" : `${confTag(ev.confidence)} <span class="mono muted">${Math.round(ev.score * 100)}%</span>`}</dd></div>
+            <div><dt>Assignee</dt><dd><select id="dr-asg" aria-label="Assignee"><option value="">Unassigned</option></select></dd></div>
+            <div><dt>Source</dt><dd>${ev.ai ? (ev.ai.error ? "Pose rules (AI review failed)" : "AI shelf-visit review") : ev.is_test ? "Test" : "Pose rules"}</dd></div>
+          </dl>
+          <section class="dr-sec"><h3>Model reasoning</h3><p>${esc(ev.ai?.description || ev.reason || "—")}</p></section>
+          <section class="dr-sec"><h3>Notes</h3><textarea id="dr-notes" rows="3" placeholder="What happened, what staff did…">${esc(ev.notes || "")}</textarea></section>
+          <p class="audit">${I.clock}${audit}</p>
+        </div>
+        <footer class="dr-foot">
+          ${ev.is_test ? `<span class="muted small">Test alerts can't be reviewed.</span>` : `
+          <button class="btn primary" data-act="theft">${I.check2}Confirm theft <kbd>C</kbd></button>
+          <button class="btn" data-act="false_alarm">${I.x2}Dismiss <kbd>D</kbd></button>
+          <button class="btn" data-act="escalated">${I.flag}Escalate <kbd>E</kbd></button>`}
+          <span class="grow"></span>
+          ${ev.clip_url ? `<a class="iconbtn" href="${esc(ev.clip_url)}" download="${esc(ev.event_no)}.mp4" title="Download clip">${I.download}</a>` : ""}
+        </footer>
+        <div class="dr-keys"><kbd>J</kbd><kbd>K</kbd> next / previous · <kbd>C</kbd> confirm · <kbd>D</kbd> dismiss · <kbd>E</kbd> escalate · <kbd>Esc</kbd> close</div>`;
+
+      $(".drawer [data-prev]", wrap)?.addEventListener("click", () => move(-1));
+      $(".drawer [data-next]", wrap)?.addEventListener("click", () => move(1));
+      $$(".drawer [data-act]", wrap).forEach((b) => (b.onclick = () => act(b.dataset.act)));
+      $("#dr-notes", wrap).onchange = async (e) => { await api(`/api/events/${ev.id}`, { method: "PATCH", body: { notes: e.target.value } }); toast("Notes saved"); };
+      teamList().then((users) => {
+        const s = $("#dr-asg", wrap);
+        if (!s) return;
+        s.innerHTML += users.map((u) => `<option value="${esc(u.name)}" ${u.name === ev.assignee ? "selected" : ""}>${esc(nice(u.name))}</option>`).join("");
+        s.onchange = async () => { await api(`/api/events/${ev.id}`, { method: "PATCH", body: { assignee: s.value } }); toast(s.value ? `Assigned to ${nice(s.value)}` : "Unassigned"); nav.onChange?.(); };
+      }).catch(() => {});
+      $(".drawer [data-close]", wrap).focus();
+      if (ev.clip_url) wirePlayer();
+    }
+
+    function wirePlayer() {
+      const v = $("#drv", wrap), tl = $("#tl", wrap);
+      const mm = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+      v.addEventListener("loadedmetadata", () => {
+        const d = v.duration || 1, at = Math.min(ev.detect_offset || 0, d);
+        $("#tlm", wrap).style.left = `${(at / d) * 100}%`;
+        $("#tld", wrap).textContent = mm(at);
+        keyFrames(ev.clip_url, d, at);
+      });
+      v.addEventListener("timeupdate", () => {
+        $("#tlp", wrap).style.width = `${(v.currentTime / (v.duration || 1)) * 100}%`;
+        $("#tlt", wrap).textContent = `${mm(v.currentTime)} / ${mm(v.duration || 0)}`;
+      });
+      tl.addEventListener("click", (e) => { const r = tl.getBoundingClientRect(); v.currentTime = ((e.clientX - r.left) / r.width) * (v.duration || 0); });
+    }
+
+    // key frames: grabbed from the clip in the browser (around the detection moment)
+    async function keyFrames(src, d, at) {
+      const box = $("#frames", wrap);
+      try {
+        const times = [0.08, 0.3, 0.5, 0.7, 0.92].map((f) => f * d).concat(at).sort((a, b) => a - b);
+        const v = document.createElement("video");
+        v.muted = true; v.preload = "auto"; v.src = src;
+        await new Promise((r, j) => { v.onloadeddata = r; v.onerror = j; });
+        const c = document.createElement("canvas");
+        c.width = 192; c.height = 108;
+        const out = [];
+        for (const t of times) {
+          await new Promise((r) => { v.onseeked = r; v.currentTime = Math.min(t, d - 0.05); });
+          c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+          out.push({ t, url: c.toDataURL("image/jpeg", 0.7) });
+        }
+        if (!wrap.isConnected) return;
+        box.innerHTML = out.map((f) => `<button class="frame ${f.t === at ? "key" : ""}" data-t="${f.t}" title="Jump to ${f.t.toFixed(1)} s">
+          <img src="${f.url}" alt=""><span class="mono">${f.t.toFixed(1)}s</span></button>`).join("");
+        box.onclick = (e) => { const b = e.target.closest("[data-t]"); if (b) { const pv = $("#drv", wrap); pv.currentTime = +b.dataset.t; pv.pause(); } };
+      } catch (_) { box.remove(); }
+    }
+
+    try { render(await api(`/api/events/${encodeURIComponent(id)}`)); }
+    catch (e) { if (!(e instanceof AuthError)) $(".dr-body", wrap).innerHTML = `<div class="qempty">${I.alert}<b>Couldn't load this incident</b><span>${esc(e.message)}</span></div>`; }
+  }
+
+  // ---------- pages ----------
+  async function overviewView() {
+    const view = shell("alerts", `
+      <div class="ph"><h1>Overview</h1><span class="ph-sub mono" id="ph-sub"></span><span class="grow"></span>
+        ${DEMO ? "" : `<a class="btn small" href="#/add-camera">${I.plus}Add camera</a>`}</div>
+      <div id="setup"></div>
+      <div class="kstrip" id="kpis">${kpiStripHTML(null)}</div>
+      <div class="ops">
+        <section class="pnl"><div class="pnl-h"><h2>Incident queue</h2><a class="textlink" href="#/incidents">Open full queue →</a></div><div id="queue"></div></section>
+        <div class="ops-side">
+          <section class="pnl"><div class="pnl-h"><h2>Live cameras</h2><a class="textlink" href="#/live">Live view →</a></div><div class="ctiles" id="tiles"><i class="sk sk-tile"></i><i class="sk sk-tile"></i></div></section>
+          <section class="pnl"><div class="pnl-h"><h2>Activity</h2><span class="muted small">Incidents by hour · 7 days</span></div><div class="pnl-b" id="heat"><i class="sk sk-heat"></i></div></section>
+          <section class="pnl"><div class="pnl-h"><h2>System health</h2><span class="muted small mono" id="ai-state"></span></div><div id="health"><i class="sk"></i><i class="sk"></i></div></section>
+        </div>
+      </div>`);
+    const queue = incidentQueue($("#queue", view), { view: "open", range: "7d", limit: 25 });
+    state.cleanup.push(queue.stop);
+    let tileKey = "";
+    const load = async () => {
+      const [o, act] = await Promise.all([api("/api/overview"), api("/api/activity?days=7")]);
+      $("#kpis", view).innerHTML = kpiStripHTML(o);
+      $("#setup", view).innerHTML = !o.cameras.total || o.cameras.no_shelves ? heroHTML(o) : "";
+      $("#ph-sub", view).textContent = `${new Date().toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" })} · ${tzLabel()}`;
+      const key = o.health.map((c) => `${c.id}:${c.connected}:${c.shelves}:${c.open}:${c.frame_age < 5}`).join();
+      if (key !== tileKey) { $("#tiles", view).innerHTML = cameraTilesHTML(o.health.slice(0, 4)); tileKey = key; }
+      $("#heat", view).innerHTML = heatmapHTML(act.times);
+      $("#health", view).innerHTML = healthHTML(o.health, o.ai_review);
+      $("#ai-state", view).textContent = `AI review ${o.ai_review ? "on" : "off"}`;
+    };
+    await load().catch(handleErr);
+    const t = setInterval(() => load().catch(() => {}), 10000);
+    const snaps = setInterval(() => $$("img[data-snap]", view).forEach((img) => {
+      img.src = `/api/cameras/${encodeURIComponent(img.dataset.snap)}/snapshot.jpg?t=${Date.now()}`;
+    }), 4000);
+    state.cleanup.push(() => { clearInterval(t); clearInterval(snaps); });
+  }
+
+  async function incidentsView(openId) {
+    const view = shell("incidents", `
+      <div class="ph"><h1>Incidents</h1><span class="ph-sub">Review, confirm or dismiss what Oversyte flagged.</span></div>
+      <section class="pnl"><div id="queue"></div></section>`);
+    const queue = incidentQueue($("#queue", view), { view: "open", range: "30d", limit: 50, paged: true, open: openId });
+    state.cleanup.push(queue.stop);
+  }
+
+  async function liveView() {
+    const view = shell("live", `
+      <div class="ph"><h1>Live view</h1><span class="ph-sub">All cameras, live.</span><span class="grow"></span>
+        <div class="seg mini" id="cols">${[2, 3, 4].map((n) => `<button data-cols="${n}" class="${(+pref("oversyte-cols") || 3) === n ? "active" : ""}">${n}×</button>`).join("")}</div></div>
+      <div class="ctiles big" id="wall" style="--cols:${+pref("oversyte-cols") || 3}"><i class="sk sk-tile"></i><i class="sk sk-tile"></i><i class="sk sk-tile"></i></div>`);
+    const cams = await api("/api/cameras");
+    $("#wall", view).innerHTML = cameraTilesHTML(cams, { live: true });
+    $("#cols", view).onclick = (e) => {
+      const b = e.target.closest("[data-cols]"); if (!b) return;
+      pref("oversyte-cols", b.dataset.cols); $("#wall", view).style.setProperty("--cols", b.dataset.cols);
+      $$("#cols button", view).forEach((x) => x.classList.toggle("active", x === b));
+    };
+  }
+
+  async function reportsView() {
+    const view = shell("reports", `
+      <div class="ph"><h1>Reports</h1><span class="ph-sub">Last 30 days</span><span class="grow"></span>
+        ${DEMO ? "" : `<a class="btn small" href="/api/export.zip">${I.download}Export reviewed clips</a>`}</div>
+      <div class="kstrip" id="kpis">${kpiStripHTML(null)}</div>
+      <div class="rgrid">
+        <section class="pnl span2"><div class="pnl-h"><h2>Incidents per day</h2><span class="muted small mono" id="tot"></span></div><div class="pnl-b chart-wrap" id="chart"></div></section>
+        <section class="pnl"><div class="pnl-h"><h2>By camera</h2></div><div id="bycam"></div></section>
+        <section class="pnl"><div class="pnl-h"><h2>By behavior</h2></div><div id="bybeh"></div></section>
+      </div>`);
+    const since = Date.now() / 1000 - 30 * 86400;
+    const [o, evs] = await Promise.all([api("/api/overview"), api(`/api/events?since=${since}&limit=200`)]);
+    $("#kpis", view).innerHTML = kpiStripHTML(o);
+    const total = o.daily.reduce((n, d) => n + d.alerts, 0);
+    $("#tot", view).textContent = `${total} total`;
+    $("#chart", view).innerHTML = activityChart(o.daily, Math.max(420, Math.round($("#chart", view).clientWidth - 24)), 220) + (total ? "" : `<div class="chart-empty">No incidents in this period</div>`);
+    const table = (key, label) => {
+      const m = new Map();
+      for (const e of evs.filter((x) => !x.is_test)) {
+        const k = key(e), r = m.get(k) || { k, n: 0, open: 0, theft: 0, dis: 0 };
+        r.n++; if (e.status === "new" || e.status === "escalated") r.open++; else if (e.status === "theft") r.theft++; else r.dis++;
+        m.set(k, r);
+      }
+      const rows = [...m.values()].sort((a, b) => b.n - a.n);
+      return rows.length ? `<table class="htable"><thead><tr><th>${label}</th><th class="r">Incidents</th><th class="r">Open</th><th class="r">Confirmed</th><th class="r">Dismissed</th></tr></thead><tbody>
+        ${rows.map((r) => `<tr><td>${esc(r.k)}</td><td class="r mono">${r.n}</td><td class="r mono">${r.open}</td><td class="r mono">${r.theft}</td><td class="r mono">${r.dis}</td></tr>`).join("")}</tbody></table>`
+        : `<div class="empty-sm"><span>No incidents in this period.</span></div>`;
+    };
+    $("#bycam", view).innerHTML = table((e) => e.camera_name, "Camera");
+    $("#bybeh", view).innerHTML = table(behavior, "Behavior");
+  }
+
+  // ---------- background polling: open count, camera status, new incidents ----------
+  async function refreshBadge() {
+    try {
+      const [counts, cams] = await Promise.all([api("/api/events/counts"), api("/api/cameras")]);
+      state.openCount = counts.open;
+      state.unreviewed = counts.open;
+      state.cams = { total: cams.length, online: cams.filter((c) => c.connected).length, list: cams };
+      $$("[data-syspill]").forEach((el) => (el.outerHTML = statusPillHTML()));
+      const side = $("#side-status");
+      if (side) side.textContent = sideStatus();
+      const tab = $('.nav a[data-nav="incidents"]');
+      if (tab) {
+        $(".dot", tab)?.remove();
+        if (counts.open) tab.insertAdjacentHTML("beforeend", `<span class="dot">${counts.open > 99 ? "99+" : counts.open}</span>`);
+      }
+      const bell = $("[data-bell]");
+      if (bell) { $(".bell-dot", bell)?.remove(); if (counts.open) bell.insertAdjacentHTML("beforeend", `<span class="bell-dot"></span>`); }
+      const [latest] = await api("/api/events?limit=1");
+      if (latest) {
+        if (state.newestTs && latest.ts > state.newestTs && !$(".drawer-wrap")) {
+          toast(`New incident ${latest.event_no} · ${latest.camera_name}`, { alert: true, ms: 8000,
+            onClick: () => (location.hash = `#/incidents?open=${latest.id}`) });
+        }
+        state.newestTs = Math.max(state.newestTs, latest.ts);
+      }
+    } catch (_) {}
   }
 
   // ---------- incident ----------
@@ -460,8 +1015,7 @@
     const grid = $("#cams", view);
     if (!cams.length) {
       grid.outerHTML = `<div class="card card-head"><span class="ico-tile">${ICON.cam}</span><div class="grow"><h2>No cameras yet</h2>
-        <p>Connect your store's cameras in a few steps. You'll need each camera's IP address and login.</p></div>
-        <a class="btn primary" href="#/add-camera">${I.plus}Add camera</a></div>`;
+        <p>Connect the cameras or recorder your store already has. It takes about two minutes per camera; you'll need its address and login.</p></div></div>`;
       return;
     }
     grid.innerHTML = cams.map((c) => `
@@ -1412,30 +1966,6 @@
     $("#logout", s).onclick = async () => { await api("/api/logout", { method: "POST" }); state.me.authed = false; renderLogin(); };
   }
 
-  // ---------- background polling: badge + in-app alert ----------
-  async function refreshBadge() {
-    try {
-      const [st, cams] = await Promise.all([api("/api/stats"), api("/api/cameras")]);
-      state.unreviewed = st.unreviewed;
-      state.cams = { total: cams.length, online: cams.filter((c) => c.connected).length };
-      $$("[data-live-chip]").forEach((el) => (el.outerHTML = liveChip()));
-      const side = $("#side-status");
-      if (side) side.textContent = sideStatus();
-      const tab = $('.nav a[href="#/"]');
-      if (tab) {
-        $(".dot", tab)?.remove();
-        if (st.unreviewed) tab.insertAdjacentHTML("beforeend", `<span class="dot">${st.unreviewed > 99 ? "99+" : st.unreviewed}</span>`);
-      }
-      const [latest] = await api("/api/events?limit=1");
-      if (latest) {
-        if (state.newestTs && latest.ts > state.newestTs && !location.hash.startsWith("#/event/")) {
-          toast(`${suspicious(latest) ? "Suspicious activity" : "Possible theft"}: ${latest.camera_name}. Tap to view.`, { alert: true, ms: 10000,
-            onClick: () => (location.hash = `#/event/${latest.id}`) });
-        }
-        state.newestTs = Math.max(state.newestTs, latest.ts);
-      }
-    } catch (_) {}
-  }
   function startPolling() {
     if (startPolling._t) return;
     refreshBadge();
@@ -1452,14 +1982,17 @@
   async function route() {
     if (!state.me.authed) return renderLogin();
     cleanupView();
-    const h = location.hash.replace(/^#/, "") || "/";
+    const [h, qs] = (location.hash.replace(/^#/, "") || "/").split("?");
     const [, page, arg] = h.split("/");
+    const query = new URLSearchParams(qs || "");
     try {
-      if (!page) await alertsView();
-      else if (page === "event") await eventView(decodeURIComponent(arg));
+      if (!page) await overviewView();
+      else if (page === "incidents") await incidentsView(query.get("open"));
+      else if (page === "event") await incidentsView(decodeURIComponent(arg));  // links from older alerts
+      else if (page === "live") await liveView();
+      else if (page === "reports") await reportsView();
       else if (page === "add-camera" && DEMO) location.hash = "#/";
       else if (page === "add-camera") await addCameraView();
-      else if ((page === "cameras" || page === "camera") && !hasCams()) location.hash = "#/";
       else if (page === "cameras") await camerasView();
       else if (page === "camera") await cameraView(decodeURIComponent(arg));
       else if (page === "settings") await settingsView();

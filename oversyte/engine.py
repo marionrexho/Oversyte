@@ -215,6 +215,9 @@ class CameraWorker:
             "added_from": self.added_from,
             "brand": self.brand,
             "shelves": len(self.engine.zones.get(self.id)["shelf"]),  # 0: this camera isn't checked for theft
+            "uptime": round(self.camera.uptime * 100, 1),  # since the server started
+            "last_frame": ts or None,
+            "bitrate_kbps": None,  # TODO: backend: measure the stream's bitrate
             "ai_review": self.engine.mode == "visits",
             "ai_review_error": self.engine.verifier.last_error if self.engine.mode == "visits" else None,
         }

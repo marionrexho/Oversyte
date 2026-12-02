@@ -47,6 +47,10 @@ class Camera(threading.Thread):
         self.error: str | None = None
         self.frame_size: tuple[int, int] | None = None  # (w, h) after resize
         self.measured_fps = 0.0
+        # uptime since this server started (TODO: backend: persist a 24 h history)
+        self.started_at = time.time()
+        self._up_since: float | None = None
+        self._up_total = 0.0
 
     # ---------- public API ----------
     def latest(self) -> tuple[float, np.ndarray | None]:
@@ -66,6 +70,22 @@ class Camera(threading.Thread):
 
     def stop(self):
         self._stop.set()
+
+    def _set_connected(self, up: bool):
+        now = time.time()
+        if up and self._up_since is None:
+            self._up_since = now
+        elif not up and self._up_since is not None:
+            self._up_total += now - self._up_since
+            self._up_since = None
+        self.connected = up
+
+    @property
+    def uptime(self) -> float:
+        """Share of the time since start that the stream was connected, 0..1."""
+        now = time.time()
+        up = self._up_total + (now - self._up_since if self._up_since is not None else 0)
+        return min(1.0, up / max(now - self.started_at, 1e-6))
 
     # ---------- capture loop ----------
     def _open(self) -> cv2.VideoCapture:
@@ -91,10 +111,11 @@ class Camera(threading.Thread):
                 backoff = min(backoff * 2, 30)
                 continue
             log.info("[%s] connected", self.id)
-            self.connected, self.error, backoff = True, None, 1.0
+            self._set_connected(True)
+            self.error, backoff = None, 1.0
             self._read_loop(cap)
             cap.release()
-            self.connected = False
+            self._set_connected(False)
             if self._is_file() and not self.loop:
                 self.error = "Video file finished"
                 log.info("[%s] video file finished", self.id)

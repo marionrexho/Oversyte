@@ -35,7 +35,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from . import camera_setup, evaluation
 from .engine import Engine
 from .push import Pusher
-from .storage import HOME_STORE, LEVELS, ROLES, STATUSES, Store
+from .storage import CONFIDENCE, HOME_STORE, LEVELS, ROLES, STATUSES, VIEWS, Store
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 _SECRET = b""
@@ -147,6 +147,13 @@ class StoreBody(BaseModel):
 class ReviewBody(BaseModel):
     status: str | None = None
     notes: str | None = None
+    assignee: str | None = None  # "" clears it
+
+
+class BulkBody(BaseModel):
+    ids: list[str]
+    status: str | None = None
+    assignee: str | None = None
 
 
 class SubBody(BaseModel):
@@ -293,7 +300,23 @@ def create_app(cfg: dict) -> FastAPI:
             ai = None
         keys = ("verdict", "theft", "confidence", "method", "item_seen", "description", "error")
         ev["ai"] = {k: ai[k] for k in keys if k in ai} if ai else None  # not token counts
+        # TODO: backend: a per-store running number; until then a short form of the id
+        ev["event_no"] = "EVT-" + ev["id"][:6].upper()
+        ev["confidence"] = next(k for k, (lo, hi) in CONFIDENCE.items() if lo <= float(ev["score"]) < hi)
+        # seconds into the clip where the behaviour was detected (shelf visits: 2 s before the first reach)
+        ev["detect_offset"] = 2.0 if ai and "verdict" in ai else float(cfg["clips"]["pre_seconds"])
         return ev
+
+    def who(ctx: dict) -> str:
+        return (ctx["user"] or {}).get("name") or "Store owner"
+
+    def event_filters(view, camera, since, confidence, behavior) -> dict:
+        if view and view not in (*VIEWS, "all"):
+            raise HTTPException(400, "Bad view")
+        if confidence and confidence not in CONFIDENCE:
+            raise HTTPException(400, "Bad confidence")
+        return {"view": view if view != "all" else None, "camera_id": camera or None, "since": since,
+                "confidence": confidence or None, "region": behavior or None}
 
     def sign_in(request: Request, user: dict):
         request.session.clear()
@@ -449,9 +472,12 @@ def create_app(cfg: dict) -> FastAPI:
         """Everything the overview page needs in one call."""
         sid = ctx["store_id"]
         mine = engine.store_workers(sid)
+        open_by_cam = store.open_by_camera(sid)
         out = {
             "stats": store.stats(sid, *_day_bounds()),
-            "daily": store.daily(sid, 14),
+            "kpis": store.kpis(sid),
+            "daily": store.daily(sid, 30),
+            "health": [w.status() | {"open": open_by_cam.get(w.id, 0)} for w in mine],
             "cameras": {"total": len(mine),
                         "online": sum(w.camera.connected for w in mine),
                         "no_shelves": sum(not engine.zones.get(w.id)["shelf"] for w in mine),
@@ -473,12 +499,38 @@ def create_app(cfg: dict) -> FastAPI:
 
     @app.get("/api/events")
     def events(status: str | None = None, before: float | None = None, limit: int = 30,
-               level: str | None = None, ctx: dict = Depends(auth)):
+               level: str | None = None, view: str | None = None, camera: str | None = None,
+               since: float | None = None, confidence: str | None = None, behavior: str | None = None,
+               ctx: dict = Depends(auth)):
         if status and status not in STATUSES:
             raise HTTPException(400, "Bad status")
         if level and level not in LEVELS:
             raise HTTPException(400, "Bad level")
-        return [public_event(e) for e in store.list_events(ctx["store_id"], status, before, min(limit, 200), level)]
+        f = event_filters(view, camera, since, confidence, behavior)
+        return [public_event(e) for e in store.list_events(ctx["store_id"], status, before, min(limit, 200), level, **f)]
+
+    @app.get("/api/events/counts")
+    def event_counts(camera: str | None = None, since: float | None = None, confidence: str | None = None,
+                     behavior: str | None = None, ctx: dict = Depends(auth)):
+        f = event_filters(None, camera, since, confidence, behavior)
+        f.pop("view")
+        return store.counts(ctx["store_id"], **f)
+
+    @app.post("/api/events/bulk")
+    def bulk(body: BulkBody, ctx: dict = Depends(auth)):
+        if body.status is not None and body.status not in STATUSES:
+            raise HTTPException(400, "Bad status")
+        done = 0
+        for eid in body.ids[:500]:
+            if store.get_event(eid, ctx["store_id"]):
+                store.review(eid, body.status, None, who(ctx), body.assignee)
+                done += 1
+        return {"ok": True, "updated": done}
+
+    @app.get("/api/activity")
+    def activity(days: int = 7, ctx: dict = Depends(auth)):
+        """Incident times for the heatmap (the browser buckets them in local time)."""
+        return {"times": store.event_times(ctx["store_id"], time.time() - min(days, 90) * 86400)}
 
     @app.get("/api/events/{eid}")
     def event(eid: str, ctx: dict = Depends(auth)):
@@ -488,7 +540,7 @@ def create_app(cfg: dict) -> FastAPI:
     def review(eid: str, body: ReviewBody, ctx: dict = Depends(auth)):
         own_event(eid, ctx)
         try:
-            store.review(eid, body.status, body.notes)
+            store.review(eid, body.status, body.notes, who(ctx), body.assignee)
         except ValueError:
             raise HTTPException(400, "Bad status")
         return public_event(store.get_event(eid))
@@ -508,9 +560,13 @@ def create_app(cfg: dict) -> FastAPI:
         return public_event(engine.test_alert(ctx["store_id"], body.camera_id))
 
     @app.get("/api/export.zip")
-    def export(ctx: dict = Depends(auth)):
-        """Reviewed clips + labels, for police reports, tuning or training a better model later."""
-        rows = [e for e in store.list_events(ctx["store_id"], limit=100000) if e["status"] in ("theft", "false_alarm")]
+    def export(ids: str | None = None, ctx: dict = Depends(auth)):
+        """Clips + labels: the chosen incidents (ids=a,b,c), or every reviewed one. For police reports,
+        insurance, or training a better model later."""
+        if ids:
+            rows = [e for e in (store.get_event(i, ctx["store_id"]) for i in ids.split(",")[:200]) if e]
+        else:
+            rows = [e for e in store.list_events(ctx["store_id"], limit=100000) if e["status"] in ("theft", "false_alarm")]
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
             csvbuf = io.StringIO()
@@ -551,7 +607,8 @@ def create_app(cfg: dict) -> FastAPI:
     # ---------- cameras ----------
     @app.get("/api/cameras")
     def cameras(ctx: dict = Depends(auth)):
-        return [w.status() for w in engine.store_workers(ctx["store_id"])]
+        open_by_cam = store.open_by_camera(ctx["store_id"])
+        return [w.status() | {"open": open_by_cam.get(w.id, 0)} for w in engine.store_workers(ctx["store_id"])]
 
     # Add camera wizard: test a camera's address (returns a snapshot), then save it.
     @app.post("/api/cameras/test")

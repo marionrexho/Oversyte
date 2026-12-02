@@ -19,3 +19,7 @@ eval/*
 !eval/video_names.json
 site/
 .vercel/
+demo/config.yaml
+demo/.oversyte-demo
+demo/*.mp4
+demo/recording/
