@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Oversyte pitch stage</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+  /* A 1920x1080 stage: theft on camera -> Oversyte flags it -> the store speaker warns him -> he puts it back -> owner's phone.
+     The camera never zooms: one steady shot, like a real CCTV monitor. */
+  :root { --red: #ef4444; --amber: #f59e0b; --green: #22c55e; --ink: #0a0a0c; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #000; color: #fff; font-family: Inter, system-ui, sans-serif; }
+  .scene { position: absolute; inset: 0; opacity: 0; transition: opacity .6s ease; }
+  .scene.on { opacity: 1; }
+  .mono { font-family: "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+
+  /* ---------- cold open ---------- */
+  #open { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; background: #000; }
+  #open .l1 { font: 500 30px "JetBrains Mono", monospace; letter-spacing: .18em; color: #a1a1aa; min-height: 40px; }
+  #open .l2 { font: 600 64px Inter, sans-serif; letter-spacing: -.02em; opacity: 0; transform: translateY(10px); transition: all .8s ease; }
+  #open .l2.on { opacity: 1; transform: none; }
+  #open .l3 { font-size: 26px; color: #71717a; opacity: 0; transition: opacity .8s ease; }
+  #open .l3.on { opacity: 1; }
+
+  /* ---------- CCTV (one fixed camera, no zoom) ---------- */
+  #cctv { background: #060607; }
+  #frame { position: absolute; top: 0; height: 1080px; transition: filter .8s ease; }
+  #frame video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; }
+  #boxes { position: absolute; inset: 0; }
+  .trk { position: absolute; border: 2px solid rgba(255,255,255,.9); border-radius: 3px; transition: border-color .3s, box-shadow .3s; }
+  .trk .tag { position: absolute; left: 6px; top: 6px; padding: 4px 10px; border-radius: 3px; background: rgba(255,255,255,.95); color: #000; font: 700 15px "JetBrains Mono", monospace; letter-spacing: .04em; white-space: nowrap; transition: background .3s, color .3s; }
+  .trk.reach { border-color: var(--amber); box-shadow: 0 0 0 1px rgba(245,158,11,.4), 0 0 30px rgba(245,158,11,.35); }
+  .trk.reach .tag { background: var(--amber); }
+  .trk.theft { border-color: var(--red); box-shadow: 0 0 0 1px rgba(239,68,68,.5), 0 0 40px rgba(239,68,68,.5); }
+  .trk.theft .tag { background: var(--red); color: #fff; }
+  .trk.ok { border-color: var(--green); box-shadow: 0 0 0 1px rgba(34,197,94,.5), 0 0 40px rgba(34,197,94,.45); }
+  .trk.ok .tag { background: var(--green); color: #04130a; }
+  .hud { position: absolute; z-index: 3; font: 600 22px "JetBrains Mono", monospace; letter-spacing: .06em; text-shadow: 0 2px 8px rgba(0,0,0,.8); }
+  .hud.tl { left: 44px; top: 34px; display: flex; align-items: center; gap: 14px; }
+  .hud.tr { right: 44px; top: 34px; }
+  .rec { width: 16px; height: 16px; border-radius: 50%; background: var(--red); animation: blink 1.2s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  .watch { position: absolute; z-index: 3; left: 44px; bottom: 40px; display: flex; align-items: center; gap: 12px; padding: 10px 16px 10px 12px; border-radius: 8px; background: rgba(10,10,12,.78); backdrop-filter: blur(6px); font: 600 18px Inter, sans-serif; }
+  .watch img { height: 22px; filter: brightness(0) invert(1); }
+  .watch .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px rgba(34,197,94,.25); }
+  .watch.alert .dot { background: var(--red); box-shadow: 0 0 0 4px rgba(239,68,68,.3); }
+  .chip { position: absolute; z-index: 4; left: 50%; top: 92px; transform: translate(-50%, -16px); opacity: 0; display: flex; align-items: center; gap: 12px; padding: 12px 22px; border-radius: 999px; background: rgba(10,10,12,.86); border: 1px solid rgba(255,255,255,.15); font: 600 22px Inter, sans-serif; transition: all .45s cubic-bezier(.2,.8,.2,1); white-space: nowrap; }
+  .chip.on { opacity: 1; transform: translate(-50%, 0); }
+  .chip .sd { width: 12px; height: 12px; border-radius: 50%; background: var(--amber); }
+  .chip.red .sd { background: var(--red); }
+  .chip.green .sd { background: var(--green); }
+  .spin { width: 20px; height: 20px; border-radius: 50%; border: 3px solid rgba(255,255,255,.25); border-top-color: #fff; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .bars { display: flex; align-items: center; gap: 4px; height: 22px; }
+  .bars i { width: 4px; height: 100%; border-radius: 2px; background: #60a5fa; animation: eq .9s ease-in-out infinite; }
+  .bars i:nth-child(2) { animation-delay: -.3s; } .bars i:nth-child(3) { animation-delay: -.6s; } .bars i:nth-child(4) { animation-delay: -.15s; }
+  @keyframes eq { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
+  .cap { position: absolute; z-index: 5; left: 0; right: 0; bottom: 120px; text-align: center; font: 700 54px/1.15 Inter, sans-serif; letter-spacing: -.02em; text-shadow: 0 4px 30px rgba(0,0,0,.9), 0 2px 6px rgba(0,0,0,.9); opacity: 0; transform: translateY(14px); transition: all .5s ease; }
+  .cap.on { opacity: 1; transform: none; }
+  .cap em { font-style: normal; color: #fca5a5; }
+  .cap .g { color: #86efac; }
+
+  /* the store speaker talking: a speaker badge on the camera, and its words as subtitles */
+  #spk { position: absolute; z-index: 4; display: flex; align-items: center; justify-content: center; width: 92px; height: 92px; border-radius: 50%; background: rgba(37,99,235,.92); box-shadow: 0 10px 40px rgba(0,0,0,.5); opacity: 0; transform: scale(.6); transition: all .45s cubic-bezier(.2,.8,.2,1.2); }
+  #spk.on { opacity: 1; transform: none; }
+  #spk svg { width: 46px; height: 46px; }
+  #spk::before, #spk::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 3px solid rgba(96,165,250,.8); animation: ring 1.6s ease-out infinite; }
+  #spk::after { animation-delay: .8s; }
+  @keyframes ring { from { transform: scale(1); opacity: .9; } to { transform: scale(2.1); opacity: 0; } }
+  #say { position: absolute; z-index: 5; left: 50%; bottom: 110px; width: 1300px; transform: translateX(-50%); text-align: center; opacity: 0; transition: opacity .4s; }
+  #say.on { opacity: 1; }
+  #say .who { font: 600 20px "JetBrains Mono", monospace; letter-spacing: .14em; color: #93c5fd; margin-bottom: 14px; text-shadow: 0 2px 10px rgba(0,0,0,.9); }
+  #say .line { display: inline; padding: 6px 16px; font: 700 50px/1.5 Inter, sans-serif; letter-spacing: -.01em; background: rgba(0,0,0,.72); box-decoration-break: clone; -webkit-box-decoration-break: clone; border-radius: 6px; }
+  #pip { position: absolute; z-index: 5; right: 40px; top: 96px; width: 380px; height: 475px; border-radius: 10px; overflow: hidden; background: #000; border: 2px solid rgba(255,255,255,.85); box-shadow: 0 20px 60px rgba(0,0,0,.6); opacity: 0; transform: translateY(-10px); transition: all .45s ease; }
+  #pip.on { opacity: 1; transform: none; }
+  #pip canvas { width: 100%; height: 100%; display: block; }
+  #pip .lb { position: absolute; left: 10px; top: 10px; padding: 3px 9px; border-radius: 4px; background: rgba(0,0,0,.7); font: 700 14px "JetBrains Mono", monospace; letter-spacing: .1em; }
+  .bang { position: absolute; z-index: 6; display: flex; align-items: center; justify-content: center; width: 74px; height: 74px; border-radius: 50%; background: #facc15; color: #111; font: 900 52px/1 Inter, sans-serif; box-shadow: 0 10px 30px rgba(0,0,0,.5); opacity: 0; transform: scale(.2); }
+  .bang.on { animation: bang .5s cubic-bezier(.2,1.6,.4,1) forwards; }
+  @keyframes bang { to { opacity: 1; transform: none; } }
+  #pip .bang { right: 14px; top: 14px; width: 58px; height: 58px; font-size: 40px; }
+  #dram { position: absolute; z-index: 5; right: 44px; bottom: 44px; padding: 6px 12px; border-radius: 4px; background: rgba(0,0,0,.55); font: 600 15px "JetBrains Mono", monospace; letter-spacing: .12em; color: #d4d4d8; opacity: 0; transition: opacity .4s; }
+  #dram.on { opacity: 1; }
+
+  /* verdict card */
+  #verdict { position: absolute; z-index: 6; right: 56px; top: 170px; width: 620px; border-radius: 14px; overflow: hidden; background: rgba(12,12,14,.95); border: 1px solid rgba(255,255,255,.12); box-shadow: 0 30px 80px rgba(0,0,0,.6); transform: translateX(120%); transition: transform .7s cubic-bezier(.2,.8,.2,1); }
+  #verdict.on { transform: none; }
+  #verdict .vh { display: flex; align-items: center; gap: 14px; padding: 20px 26px; background: var(--red); font: 800 30px Inter, sans-serif; letter-spacing: .02em; }
+  #verdict .vh img { height: 26px; filter: brightness(0) invert(1); margin-left: auto; opacity: .9; }
+  #verdict .vb { padding: 22px 26px 26px; }
+  #verdict .row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,.08); font-size: 22px; }
+  #verdict .row span { color: #a1a1aa; }
+  #verdict .row b { font-weight: 600; }
+  #verdict q { display: block; margin-top: 18px; font-size: 22px; line-height: 1.45; color: #e4e4e7; quotes: "“" "”"; }
+  #verdict .src { margin-top: 14px; font-size: 15px; color: #71717a; }
+  #verdict .act { margin-top: 16px; display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 8px; background: rgba(37,99,235,.16); color: #93c5fd; font-size: 19px; font-weight: 600; opacity: 0; transition: opacity .4s; }
+  #verdict .act.on { opacity: 1; }
+
+  /* ---------- phone ---------- */
+  #phone-scene { background: radial-gradient(1200px 700px at 70% 50%, #18181b 0%, #050506 70%); }
+  #phone-scene .left { position: absolute; left: 140px; top: 50%; transform: translateY(-50%); width: 820px; }
+  #phone-scene .k { font: 600 24px "JetBrains Mono", monospace; letter-spacing: .14em; color: #71717a; margin-bottom: 18px; }
+  #phone-scene h2 { margin: 0; font: 700 72px/1.08 Inter, sans-serif; letter-spacing: -.03em; }
+  #phone-scene h2 .r { color: #f87171; }
+  #phone-scene h2 .g { color: #4ade80; }
+  #phone-scene .sub { margin-top: 26px; font-size: 30px; line-height: 1.4; color: #a1a1aa; min-height: 90px; }
+  .phone { position: absolute; right: 230px; top: 50%; width: 430px; height: 880px; transform: translate(0, 120%); border-radius: 64px; background: #111; padding: 16px; box-shadow: 0 0 0 2px #2a2a2e, 0 0 0 9px #0c0c0e, 0 40px 120px rgba(0,0,0,.8); transition: transform 1s cubic-bezier(.2,.8,.2,1); }
+  .phone.on { transform: translate(0, -50%); }
+  .screen { position: relative; width: 100%; height: 100%; border-radius: 50px; overflow: hidden; background: linear-gradient(160deg, #1e293b 0%, #0f172a 55%, #020617 100%); }
+  .island { position: absolute; left: 50%; top: 14px; width: 126px; height: 36px; transform: translateX(-50%); border-radius: 20px; background: #000; z-index: 3; }
+  .lock { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding-top: 96px; transition: opacity .4s; }
+  .lock .date { font-size: 21px; font-weight: 600; color: rgba(255,255,255,.85); }
+  .lock .time { font-size: 104px; font-weight: 700; letter-spacing: -.03em; line-height: 1.05; }
+  .notif { position: absolute; left: 14px; right: 14px; top: 330px; padding: 16px 18px; border-radius: 26px; background: rgba(245,245,247,.88); backdrop-filter: blur(20px); color: #111; transform: translateY(-40px) scale(.96); opacity: 0; transition: all .55s cubic-bezier(.2,.9,.25,1.15); }
+  .notif.on { transform: none; opacity: 1; }
+  .notif .nh { display: flex; align-items: center; gap: 10px; font-size: 16px; color: #555; font-weight: 600; letter-spacing: .02em; }
+  .notif .nh img { width: 30px; height: 30px; border-radius: 8px; background: #fff; padding: 3px; }
+  .notif .nh span { margin-left: auto; font-weight: 500; }
+  .notif b { display: block; margin-top: 10px; font-size: 21px; }
+  .notif p { margin: 4px 0 0; font-size: 19px; line-height: 1.35; color: #222; }
+  .tap { position: absolute; z-index: 9; width: 70px; height: 70px; margin: -35px 0 0 -35px; border-radius: 50%; background: rgba(255,255,255,.35); border: 2px solid rgba(255,255,255,.8); transform: scale(0); opacity: 0; }
+  .tap.go { animation: tap .7s ease-out; }
+  @keyframes tap { 0% { transform: scale(.4); opacity: 1; } 100% { transform: scale(1.4); opacity: 0; } }
+  .app { position: absolute; inset: 0; background: #0a0a0c; transform: translateY(100%); transition: transform .55s cubic-bezier(.2,.8,.2,1); padding: 66px 20px 20px; display: flex; flex-direction: column; gap: 12px; }
+  .app.on { transform: none; }
+  .app .ah { display: flex; align-items: center; gap: 10px; font-size: 15px; color: #a1a1aa; font-weight: 600; }
+  .app .ah .pill { padding: 3px 10px; border-radius: 6px; background: rgba(34,197,94,.15); color: #4ade80; font-size: 14px; }
+  .app h3 { margin: 0; font-size: 26px; letter-spacing: -.01em; }
+  .app .vid { position: relative; border-radius: 14px; overflow: hidden; aspect-ratio: 4 / 3; background: #000; flex: none; }
+  .app .vid video { width: 100%; height: 100%; object-fit: cover; }
+  .app .vid .mk { position: absolute; left: 10px; top: 10px; padding: 3px 8px; border-radius: 4px; background: var(--red); font: 700 12px "JetBrains Mono", monospace; }
+  .app ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+  .app li { display: grid; grid-template-columns: 88px 12px 1fr; align-items: center; gap: 8px; font-size: 16px; color: #d4d4d8; }
+  .app li .t { font: 500 13px "JetBrains Mono", monospace; color: #71717a; }
+  .app li i { width: 9px; height: 9px; border-radius: 50%; background: #52525b; }
+  .app li.a i { background: var(--amber); } .app li.r i { background: var(--red); } .app li.b i { background: #60a5fa; } .app li.g i { background: var(--green); }
+  .app .btns { margin-top: auto; display: grid; gap: 10px; }
+  .app .btn { padding: 16px; border-radius: 14px; text-align: center; font-size: 19px; font-weight: 700; background: #27272a; }
+  .app .btn.red { background: var(--red); }
+  .app .done { display: none; padding: 16px; border-radius: 14px; text-align: center; font-size: 19px; font-weight: 700; background: rgba(34,197,94,.15); color: #4ade80; }
+  .app.confirmed .btns { display: none; }
+  .app.confirmed .done { display: block; margin-top: auto; }
+
+  /* ---------- ending ---------- */
+  #end { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; background: #000; text-align: center; }
+  #end .s1 { font: 700 76px/1.1 Inter, sans-serif; letter-spacing: -.03em; opacity: 0; transform: translateY(12px); transition: all .8s ease; }
+  #end .s2 { font-size: 36px; color: #a1a1aa; opacity: 0; transition: opacity .8s ease; }
+  #end .s1.on, #end .s2.on { opacity: 1; transform: none; }
+  #logo { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 30px; background: #fafafa; color: #18181b; }
+  #logo img { height: 92px; }
+  #logo .t { font: 700 56px Inter, sans-serif; letter-spacing: -.02em; }
+  #logo .u { font-size: 30px; color: #52525b; }
+</style>
+</head>
+<body>
+  <section class="scene" id="open"><div class="l1 mono" id="typed"></div><div class="l2" id="where"></div><div class="l3" id="cams"></div></section>
+
+  <section class="scene" id="cctv">
+    <div id="frame"><video id="v" src="cctv.mp4" muted playsinline preload="auto"></video><div id="boxes"><div class="trk" id="trk" hidden><span class="tag" id="tag">PERSON</span></div></div>
+      <div class="bang" id="bang">!</div>
+      <div id="spk"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z" fill="#fff"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg></div>
+    </div>
+    <div class="hud tl"><i class="rec"></i><span id="camname">CAM 02 · SNACK AISLE</span></div>
+    <div class="hud tr mono" id="clock"></div>
+    <div class="watch" id="watch"><span class="dot"></span><img src="logo.png" alt=""><span id="watchtxt">Watching 5 cameras</span></div>
+    <div class="chip" id="chip"><span class="sd" id="chipdot"></span><span id="chiptxt"></span></div>
+    <div class="cap" id="cap"></div>
+    <div id="say"><div class="who">🔊 STORE SPEAKER · OVERSYTE</div><span class="line" id="sayline"></span></div>
+    <div id="dram">DRAMATIZATION</div>
+    <div id="pip"><canvas id="pipc" width="380" height="475"></canvas><span class="lb">CLOSE-UP · CAM 02</span><div class="bang" id="bang2">!</div></div>
+    <aside id="verdict">
+      <div class="vh">⚠ POSSIBLE THEFT<img src="logo.png" alt=""></div>
+      <div class="vb">
+        <div class="row"><span>Camera</span><b>Snack aisle</b></div>
+        <div class="row"><span>Behavior</span><b>Concealment · pocket</b></div>
+        <div class="row"><span>Confidence</span><b>High</b></div>
+        <div class="row"><span>Time</span><b class="mono" id="vtime"></b></div>
+        <q id="vdesc"></q>
+        <div class="src">OVERSYTE AI review of the shelf visit</div>
+        <div class="act" id="vact">🔊 Warning the customer over the store speaker…</div>
+      </div>
+    </aside>
+  </section>
+
+  <section class="scene" id="phone-scene">
+    <div class="left"><div class="k" id="pk"></div><h2 id="ph"></h2><div class="sub" id="ps"></div></div>
+    <div class="phone" id="phone"><div class="screen">
+      <div class="island"></div>
+      <div class="lock" id="lock"><div class="date" id="pdate"></div><div class="time" id="ptime"></div></div>
+      <div class="notif" id="notif">
+        <div class="nh"><img src="mark.png" alt="">OVERSYTE<span>now</span></div>
+        <b>Theft stopped · Snack aisle</b>
+        <p id="ntext"></p>
+      </div>
+      <div class="app" id="app">
+        <div class="ah"><span class="pill">● Theft stopped</span><span class="mono" id="atime"></span></div>
+        <h3>Snack aisle</h3>
+        <div class="vid"><video id="pv" src="cctv.mp4" muted playsinline preload="auto"></video><span class="mk">DETECTED</span></div>
+        <ol id="steps"></ol>
+        <div class="btns"><div class="btn red" id="bconfirm">Confirm theft attempt</div><div class="btn">Dismiss</div></div>
+        <div class="done">✓ Logged · clip saved as evidence</div>
+      </div>
+      <div class="tap" id="tap"></div>
+    </div></div>
+  </section>
+
+  <section class="scene" id="end"><div class="s1" id="e1"></div><div class="s2" id="e2"></div></section>
+  <section class="scene" id="logo"><img src="logo.png" alt="Oversyte"><div class="t">See more. Lose less.</div><div class="u">oversyteai.com</div></section>
+
+<script src="data.js"></script>
+<script>
+  // DATA (data.js): { aspect, seg: {a, b, r}, boxes: [[srcT, x1, y1, x2, y2] normalized], reach, conceal, freeze,
+  //                   theftTs, desc, short, voice: {lines: [[text, startS]], dur} }
+  // cctv.mp4 = source a..b played forward, then b..r reversed (the "puts it back" reaction).
+  const $ = (s) => document.querySelector(s);
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  window.__marks = {};
+  const mark = (k) => (window.__marks[k] = performance.now() / 1000);
+  const show = (id) => { document.querySelectorAll(".scene").forEach((s) => s.classList.toggle("on", s.id === id)); };
+  const hhmmss = (ts) => new Date(ts * 1000).toLocaleTimeString("en-GB", { hour12: false });
+  const hm12 = (ts) => new Date(ts * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const hms12 = (ts) => new Date(ts * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  const S = DATA.seg, FWD = S.f - S.a;
+  const vt = (src) => src - S.a;                       // forward part: source time -> video time
+  const vtRev = (src) => FWD + (S.b - src);            // reversed part
+  const srcOf = (t) => (t <= FWD ? S.a + t : S.b - (t - FWD));
+  // the close-up inset: a fixed crop of the same camera around his head and chest
+  let pipOn = false;
+  function pipDraw() {
+    if (pipOn && v.videoWidth) {
+      const [x1, y1, x2, y2] = DATA.pip, W = v.videoWidth, H = v.videoHeight;
+      $("#pipc").getContext("2d").drawImage(v, x1 * W, y1 * H, (x2 - x1) * W, (y2 - y1) * H, 0, 0, 380, 475);
+    }
+    requestAnimationFrame(pipDraw);
+  }
+
+  // the camera's picture, centered at full height (no cropping, no zoom)
+  const W = Math.round(1080 * DATA.aspect);
+  Object.assign($("#frame").style, { width: `${W}px`, left: `${(1920 - W) / 2}px` });
+
+  async function type(el, text, ms = 55) { for (const ch of text) { el.textContent += ch; await wait(ms); } }
+
+  // tracking box follows Oversyte's real detections for this clip
+  const trk = $("#trk"), v = $("#v");
+  let clock0 = null;
+  function boxAt(src) {
+    const B = DATA.boxes;
+    let i = B.findIndex((b) => b[0] > src);
+    if (i === -1) i = B.length;
+    const a = B[Math.max(0, i - 1)], b = B[Math.min(B.length - 1, i)];
+    if (!a || Math.abs(a[0] - src) > 0.6) return null;
+    const k = b[0] > a[0] ? Math.min(1, (src - a[0]) / (b[0] - a[0])) : 0;
+    return [1, 2, 3, 4].map((j) => a[j] + (b[j] - a[j]) * k);
+  }
+  function place() {
+    const bx = boxAt(srcOf(v.currentTime));
+    trk.hidden = !bx;
+    if (bx) Object.assign(trk.style, { left: `${bx[0] * 100}%`, top: `${bx[1] * 100}%`, width: `${(bx[2] - bx[0]) * 100}%`, height: `${(bx[3] - bx[1]) * 100}%` });
+    if (bx) { const sp = $("#spk"); sp.style.left = `calc(${bx[2] * 100}% + 26px)`; sp.style.top = `${(bx[1] + (bx[3] - bx[1]) * 0.3) * 100}%`; }
+    if (clock0 != null) $("#clock").textContent = hhmmss(clock0 + (performance.now() / 1000 - window.__marks.cctv));
+    requestAnimationFrame(place);
+  }
+  const cap = (html) => { const c = $("#cap"); c.innerHTML = html; c.classList.add("on"); };
+  const uncap = () => $("#cap").classList.remove("on");
+  const chip = (txt, cls = "", kind = "dot") => {
+    $("#chip").className = `chip on ${cls}`; $("#chiptxt").textContent = txt;
+    $("#chipdot").outerHTML = kind === "spin" ? `<span class="spin" id="chipdot"></span>`
+      : kind === "bars" ? `<span class="bars" id="chipdot"><i></i><i></i><i></i><i></i></span>` : `<span class="sd" id="chipdot"></span>`;
+  };
+  const until = (t) => new Promise((r) => { const f = () => (v.currentTime >= t || v.ended ? r() : requestAnimationFrame(f)); f(); });
+
+  async function intro() {
+    show("open");
+    await wait(500);
+    const d = new Date(DATA.theftTs * 1000);
+    await type($("#typed"), `${d.toLocaleDateString("en-US", { weekday: "long" }).toUpperCase()} · ${hm12(DATA.theftTs - 6).toUpperCase()}`);
+    await wait(250);
+    $("#where").textContent = "Corner Market, Houston"; $("#where").classList.add("on");
+    await wait(900);
+    $("#cams").textContent = "5 cameras. Nobody watching them."; $("#cams").classList.add("on");
+    await wait(2000);
+
+    // ---- the theft, as Oversyte saw it (slow motion, one steady shot) ----
+    const SLOW = 0.6;
+    v.currentTime = 0; v.playbackRate = SLOW;
+    clock0 = DATA.theftTs - (DATA.conceal - S.a);
+    show("cctv"); mark("cctv");
+    requestAnimationFrame(place);
+    await v.play();
+    await until(vt(DATA.reach));
+    trk.classList.add("reach"); $("#tag").textContent = "SHELF VISIT";
+    chip("Shelf visit detected"); mark("reach");
+    cap("He picks something up…");
+    await until(vt(DATA.conceal - 0.35));
+    cap("…and slips it into his <em>pocket</em>.");
+    await until(vt(DATA.conceal + 0.1));
+    trk.classList.remove("reach"); trk.classList.add("theft"); $("#tag").textContent = "CONCEALMENT";
+    mark("conceal");
+    chip("OVERSYTE AI is reviewing the clip…", "", "spin");
+    await until(vt(DATA.freeze));
+    v.pause(); uncap();
+    await wait(1600);
+
+    // ---- the verdict ----
+    $("#frame").style.filter = "brightness(.6)";
+    chip("Possible theft", "red");
+    $("#watch").classList.add("alert"); $("#watchtxt").textContent = "Possible theft · Snack aisle";
+    $("#vtime").textContent = hhmmss(DATA.theftTs);
+    $("#vdesc").textContent = DATA.desc;
+    $("#verdict").classList.add("on"); mark("verdict");
+    await wait(3800);
+    $("#vact").classList.add("on");
+    await wait(1400);
+
+    // ---- the camera speaks up ----
+    $("#verdict").classList.remove("on");
+    $("#frame").style.filter = "";
+    chip("OVERSYTE is speaking through the store speaker", "", "bars");
+    $("#spk").classList.add("on");
+    // he's still standing there, live: play on slowly so he looks up just after the announcement
+    v.playbackRate = Math.max(0.0625, (vt(DATA.look) - vt(DATA.freeze)) / (1.3 + DATA.voice.dur + 0.3)); v.play();
+    mark("pa");
+    await wait(1300);                                  // the PA chime
+    mark("voice");
+    $("#say").classList.add("on");
+    const t0 = performance.now();
+    for (const [text, at] of DATA.voice.lines) {
+      await wait(Math.max(0, at * 1000 - (performance.now() - t0)));
+      $("#sayline").textContent = `“${text}”`;
+    }
+    await wait(Math.max(0, DATA.voice.dur * 1000 - (performance.now() - t0)));
+
+    // ---- his reaction: he looks up, right at the camera (real footage) ----
+    pipOn = true; requestAnimationFrame(pipDraw); $("#pip").classList.add("on");
+    await until(vt(DATA.look));
+    v.playbackRate = 0.45;
+    $("#say").classList.remove("on");
+    await until(vt(DATA.lookHold));
+    v.pause(); mark("look");
+    $("#chip").className = "chip";                  // clear the top for the "!"
+    const bx = boxAt(DATA.lookHold);
+    Object.assign($("#bang").style, { left: `calc(${bx[2] * 100}% + 8px)`, top: `${(bx[1] + 0.03) * 100}%` });
+    $("#bang").classList.add("on"); $("#bang2").classList.add("on");
+    $("#spk").classList.remove("on");
+    cap("He looks right at the camera.");
+    await wait(2600);
+
+    // ---- then puts it back (dramatized: his own movement, reversed) ----
+    const fr = $("#frame"), tr = fr.style.transition;
+    fr.style.transition = "none"; fr.style.filter = "brightness(0)";
+    $("#pip").classList.remove("on"); $("#bang").classList.remove("on"); uncap();
+    await wait(160);
+    v.currentTime = FWD + 0.02;
+    await wait(140);
+    fr.style.filter = ""; await wait(30); fr.style.transition = tr;
+    pipOn = false;
+    $("#dram").classList.add("on");
+    v.playbackRate = 0.8; v.play();
+    await wait(300);
+    cap("…and quietly puts it <span class=\"g\">back</span>.");
+    await until(vtRev(DATA.reach + 0.15));
+    trk.classList.remove("theft"); trk.classList.add("ok"); $("#tag").textContent = "ITEM RETURNED";
+    chip("Theft stopped", "green"); mark("returned");
+    $("#watch").classList.remove("alert"); $("#watchtxt").textContent = "Theft stopped · owner notified";
+    await until(vtRev(S.r) - 0.05);
+    v.pause();
+    await wait(1600);
+    uncap();
+    await wait(500);
+
+    // ---- the owner's phone ----
+    const T = DATA.theftTs;
+    $("#pk").textContent = "MEANWHILE";
+    $("#ph").innerHTML = "Alex, the owner,<br>is across town.";
+    $("#pdate").textContent = new Date(T * 1000).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+    $("#ptime").textContent = hm12(T + 30).replace(/\s?[AP]M/, "");
+    $("#ntext").textContent = DATA.short;
+    $("#atime").textContent = hhmmss(T);
+    $("#steps").innerHTML = [["a", T - 1, "Shelf visit"], ["r", T + 12, "AI: possible theft · pocket"], ["b", T + 13, "Speaker: “You are being watched.”"], ["g", T + 19, "He looked up, put it back"]]
+      .map(([c, t, s]) => `<li class="${c}"><span class="t">${hms12(t).replace(/\s?[AP]M/, "")}</span><i></i><span>${s}</span></li>`).join("");
+    show("phone-scene");
+    await wait(700);
+    $("#phone").classList.add("on");
+    await wait(1600);
+    $("#notif").classList.add("on"); mark("notify");
+    $("#ps").textContent = "Seconds later, his phone lights up.";
+    await wait(2800);
+    tapOn($("#notif")); mark("tap1");
+    await wait(450);
+    const pv = $("#pv"); pv.currentTime = vt(DATA.reach - 0.3); pv.playbackRate = 0.8; pv.play();
+    setInterval(() => { if (pv.currentTime > vt(DATA.freeze)) pv.currentTime = vt(DATA.reach - 0.3); }, 100);
+    $("#lock").style.opacity = 0; $("#notif").style.opacity = 0;
+    $("#app").classList.add("on");
+    $("#ph").innerHTML = "He sees exactly<br><span class=\"r\">what happened.</span>";
+    $("#ps").textContent = "The clip, what the AI saw, and what OVERSYTE did about it.";
+    await wait(4800);
+    tapOn($("#bconfirm")); mark("tap2");
+    await wait(350);
+    $("#app").classList.add("confirmed");
+    $("#ph").innerHTML = "One tap.<br><span class=\"g\">On the record.</span>";
+    $("#ps").textContent = "The incident is logged, and the clip is saved as evidence.";
+    await wait(3600);
+    window.__done = true;
+  }
+
+  function tapOn(el) {
+    const r = el.getBoundingClientRect(), p = $("#phone").getBoundingClientRect(), t = $("#tap");
+    t.style.left = `${r.left - p.left + r.width / 2}px`; t.style.top = `${r.top - p.top + r.height / 2}px`;
+    t.classList.remove("go"); void t.offsetWidth; t.classList.add("go");
+  }
+
+  async function ending() {
+    show("end");
+    await wait(600);
+    $("#e1").innerHTML = "Seen. Flagged. Stopped."; $("#e1").classList.add("on");
+    await wait(1500);
+    $("#e2").textContent = "In under 30 seconds. No one had to be watching."; $("#e2").classList.add("on");
+    await wait(3000);
+    show("logo");
+    await wait(4200);
+    window.__done = true;
+  }
+
+  window.run = (part) => (part === "end" ? ending() : intro());
+</script>
+</body>
+</html>

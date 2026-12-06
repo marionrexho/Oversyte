@@ -23,3 +23,5 @@ demo/config.yaml
 demo/.oversyte-demo
 demo/*.mp4
 demo/recording/
+demo/pitch/
+demo/screenshots/
